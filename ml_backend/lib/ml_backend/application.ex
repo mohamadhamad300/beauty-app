@@ -4,7 +4,6 @@ defmodule MlBackend.Application do
   @impl true
   def start(_type, _args) do
     children = [
-      MlBackend.Repo,
       {Phoenix.PubSub, name: MlBackend.PubSub},
       MlBackendWeb.Endpoint,
       MlBackend.ARMakeup,
