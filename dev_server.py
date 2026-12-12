@@ -17,12 +17,16 @@ PORT = 8720
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 RELEASE_APK = os.path.join(BASE_DIR, "android", "app", "build", "outputs", "apk", "release", "app-release.apk")
 DEBUG_APK = os.path.join(BASE_DIR, "android", "app", "build", "outputs", "apk", "debug", "app-debug.apk")
+GIT_EXE = shutil.which("git") or r"C:\Program Files\Git\cmd\git.exe"
+GITHUB_REPO = "mohamadhamad300/beauty-app"
+OTA_MANIFEST_URL = f"https://github.com/{GITHUB_REPO}/releases/download/ota-latest/manifest.json"
 
 metro_process = None
 metro_port = 8081
 building = False
 build_log = []
 build_type = "none"
+_github_cache = {"ts": 0, "data": None}
 
 def get_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -39,6 +43,47 @@ def log(msg):
 
 def apk_size(path):
     return os.path.getsize(path) if os.path.exists(path) else 0
+
+def fetch_json(url, timeout=6):
+    req = urllib.request.Request(url, headers={"User-Agent": "beauty-dev-server", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+def github_status():
+    now = time.time()
+    if _github_cache["data"] is not None and now - _github_cache["ts"] < 15:
+        return _github_cache["data"]
+    try:
+        data = fetch_json(f"https://api.github.com/repos/{GITHUB_REPO}/actions/runs?per_page=1")
+        run = (data.get("workflow_runs") or [None])[0]
+        result = None
+        if run:
+            result = {
+                "run_number": run.get("run_number"),
+                "status": run.get("status"),
+                "conclusion": run.get("conclusion"),
+                "html_url": run.get("html_url"),
+                "head_sha": (run.get("head_sha") or "")[:7],
+            }
+    except Exception:
+        result = None
+    _github_cache["ts"] = now
+    if result is not None:
+        _github_cache["data"] = result
+    return _github_cache["data"]
+
+def ota_manifest():
+    try:
+        return fetch_json(OTA_MANIFEST_URL)
+    except Exception:
+        return None
+
+def git_recent_log(n=3):
+    try:
+        out = subprocess.run([GIT_EXE, "log", f"-{n}", "--format=%h %s"], cwd=BASE_DIR, capture_output=True, text=True, timeout=10)
+        return [l.strip() for l in out.stdout.splitlines() if l.strip()]
+    except Exception:
+        return []
 
 class DevHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
@@ -57,6 +102,9 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
                 "debug_size": apk_size(DEBUG_APK),
                 "metro_port": metro_port,
                 "ip": get_ip(),
+                "github": github_status(),
+                "ota": ota_manifest(),
+                "git_log": git_recent_log(3),
             })
         elif path == "/api/logs":
             self.send_json({"logs": build_log[-50:]})
@@ -103,6 +151,9 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
         elif path == "/api/build/debug":
             threading.Thread(target=self._run_build, args=("debug",), daemon=True).start()
             self.send_json({"status": "building"})
+        elif path == "/api/push":
+            threading.Thread(target=self._run_push, daemon=True).start()
+            self.send_json({"status": "pushing"})
         else:
             self.send_error(404)
 
@@ -114,11 +165,10 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
                 return
             log("Starting Metro bundler...")
             env = os.environ.copy()
-            env["EXPO_PUBLIC_GEMINI_API_KEY"] = ""
-            env["EXPO_PUBLIC_GOOGLE_VISION_API_KEY"] = ""
-            npx_path = r"H:\Node\npx.cmd"
-            if not os.path.exists(npx_path):
-                log(f"npx not found at {npx_path}")
+            candidates = [r"H:\Node\npx.cmd", shutil.which("npx.cmd"), shutil.which("npx")]
+            npx_path = next((c for c in candidates if c and os.path.exists(c)), None)
+            if not npx_path:
+                log("npx not found (looked in H:\\Node and PATH)")
                 return
             metro_process = subprocess.Popen(
                 [npx_path, "react-native", "start",
@@ -171,9 +221,15 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
         build_type = kind
         log(f"Starting {kind} build...")
         try:
+            env = os.environ.copy()
+            if os.path.isdir(r"G:\javawin10\java17"):
+                env["JAVA_HOME"] = r"G:\javawin10\java17"
+            if os.path.isdir(r"G:\androidsdk"):
+                env["ANDROID_HOME"] = r"G:\androidsdk"
+                env["ANDROID_SDK_ROOT"] = r"G:\androidsdk"
             result = subprocess.run(
-                ["cmd", "/c", f"cd /d {BASE_DIR}\\android && .\\gradlew assemble{kind.capitalize()} --offline"],
-                capture_output=True, text=True, timeout=1800,
+                ["cmd", "/c", f"cd /d {BASE_DIR}\\android && .\\gradlew assemble{kind.capitalize()} --console=plain"],
+                capture_output=True, text=True, timeout=3600, env=env,
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
             for line in (result.stdout or "").split("\n"):
@@ -189,11 +245,30 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
                         log(f"[ERROR] {line.strip()}")
                 log(f"BUILD FAILED (code {result.returncode})")
         except subprocess.TimeoutExpired:
-            log("BUILD TIMEOUT (30 min)")
+            log("BUILD TIMEOUT (60 min)")
         except Exception as e:
             log(f"BUILD ERROR: {e}")
         building = False
         build_type = "none"
+
+    def _run_push(self):
+        def run(cmd):
+            log("$ " + " ".join(cmd))
+            r = subprocess.run(cmd, cwd=BASE_DIR, capture_output=True, text=True, timeout=900)
+            for line in ((r.stdout or "") + (r.stderr or "")).splitlines():
+                if line.strip():
+                    log(line.strip())
+            return r.returncode
+        try:
+            log("Pushing to GitHub...")
+            run([GIT_EXE, "add", "-A"])
+            code = run([GIT_EXE, "commit", "-m", f"update {time.strftime('%Y-%m-%d %H:%M:%S')}"])
+            if code != 0:
+                log("Nothing new to commit (or commit skipped).")
+            code = run([GIT_EXE, "push", "origin", "master"])
+            log("PUSH SUCCESS - GitHub Actions build started" if code == 0 else f"PUSH FAILED (code {code})")
+        except Exception as e:
+            log(f"PUSH ERROR: {e}")
 
     def dashboard_html(self):
         ip = get_ip()
@@ -236,23 +311,31 @@ h1{{font-size:20px;margin-bottom:4px;color:#fff}}
 </head>
 <body>
 <h1>Beauty App Dev Server</h1>
-<p class="sub">http://{ip}:{PORT} — AI Skin Diagnosis & AR Makeup</p>
+<p class="sub">http://{ip}:{PORT} — AI Skin Diagnosis &amp; AR Makeup (bare React Native, no Expo)</p>
 
 <div class="grid" id="status-grid">
 <div class="card"><h3>Metro Bundler</h3><div class="val orange" id="metro-status">checking...</div></div>
-<div class="card"><h3>Release APK</h3><div class="val blue" id="release-size">-</div></div>
-<div class="card"><h3>Debug APK</h3><div class="val blue" id="debug-size">-</div></div>
+<div class="card"><h3>Release APK (local)</h3><div class="val blue" id="release-size">-</div></div>
+<div class="card"><h3>Debug APK (local)</h3><div class="val blue" id="debug-size">-</div></div>
 <div class="card"><h3>Build Status</h3><div class="val" id="build-status">idle</div></div>
+<div class="card"><h3>GitHub Build</h3><div class="val orange" id="gh-status">checking...</div></div>
+<div class="card"><h3>OTA Update</h3><div class="val blue" id="ota-status">-</div></div>
+<div class="card"><h3>Latest Commit</h3><div class="val" style="font-size:13px;line-height:1.5" id="git-head">-</div></div>
 </div>
 
 <div class="actions" id="actions">
 <button class="btn btn-green" id="btn-metro" onclick="toggleMetro()">Start Metro</button>
-<button class="btn btn-blue" onclick="buildApp('release')">Build Release</button>
-<button class="btn btn-blue" onclick="buildApp('debug')">Build Debug</button>
-<button class="btn btn-gray" id="dl-release" onclick="downloadApk('release')">Download Release</button>
-<button class="btn btn-gray" id="dl-debug" onclick="downloadApk('debug')">Download Debug</button>
+<button class="btn btn-blue" onclick="buildApp('release')">Build Release (local)</button>
+<button class="btn btn-blue" onclick="buildApp('debug')">Build Debug (local)</button>
+<button class="btn btn-gray" id="dl-release" onclick="downloadApk('release')">Download Release APK</button>
+<button class="btn btn-gray" id="dl-debug" onclick="downloadApk('debug')">Download Debug APK</button>
+<a class="btn btn-gray" href="https://github.com/mohamadhamad300/beauty-app/actions" target="_blank" rel="noopener">GitHub Actions</a>
+<a class="btn btn-green" id="dl-ota" style="display:none" href="https://github.com/mohamadhamad300/beauty-app/releases/download/ota-latest/update.zip">Download OTA Update (zip)</a>
+<button class="btn btn-red" onclick="pushGitHub()">Push to GitHub</button>
 <button class="btn btn-gray" id="btn-reload" onclick="reloadMetro()">Reload Metro</button>
 </div>
+
+<p class="sub">Phone test: install the Debug APK, start Metro here, then scan/open http://{ip}:{metro_port} in the app (same Wi-Fi), or connect the phone by USB and run: adb reverse tcp:{metro_port} tcp:{metro_port}</p>
 
 <div class="log-box" id="log-box">Waiting for logs...</div>
 
@@ -280,6 +363,11 @@ $('btn-metro').textContent=d.metro?'Stop Metro':'Start Metro';
 $('btn-metro').className='btn '+(d.metro?'btn-red':'btn-green');
 $('dl-release').style.display=d.release_size?'inline-flex':'none';
 $('dl-debug').style.display=d.debug_size?'inline-flex':'none';
+$('gh-status').textContent=d.github?('#'+d.github.run_number+' '+(d.github.conclusion||d.github.status)):'n/a';
+$('gh-status').className='val '+(d.github&&d.github.conclusion==='success'?'green':(d.github&&d.github.conclusion==='failure'?'red':'orange'));
+$('ota-status').textContent=d.ota?d.ota.version:'not published yet';
+$('git-head').textContent=d.git_log&&d.git_log.length?d.git_log[0]:'-';
+$('dl-ota').style.display=d.ota?'inline-flex':'none';
 }});
 fetch('/api/logs').then(r=>r.json()).then(d=>{{
 var el=$('log-box');
@@ -313,6 +401,11 @@ function buildApp(kind) {{
 addLog('Starting '+kind+' build...','info');
 fetch('/api/build/'+kind,{{method:'POST'}});
 setTimeout(poll,1000);
+}}
+
+function pushGitHub() {{
+addLog('Pushing to GitHub...','metro');
+fetch('/api/push',{{method:'POST'}}).then(function(){{setTimeout(poll,1500)}});
 }}
 
 function downloadApk(kind) {{
@@ -354,14 +447,14 @@ if __name__ == "__main__":
     print("=" * 50)
     print("  Beauty App Dev Server")
     print("=" * 50)
-    print(f"  Dashboard: http://{ip}:{PORT}")
+    print(f"  Dashboard: http://localhost:{PORT}  (also http://{ip}:{PORT})")
     print(f"  Metro:     http://{ip}:{metro_port}")
     print()
     print("  Controls:")
     print("    · Start/Stop Metro bundler")
-    print("    · Build Release APK")
-    print("    · Build Debug APK (for dev)")
+    print("    · Build Release / Debug APK (local, JDK17)")
     print("    · Download APK")
+    print("    · Push to GitHub + follow Actions build & OTA")
     print("=" * 50)
 
     socketserver.TCPServer.allow_reuse_address = True

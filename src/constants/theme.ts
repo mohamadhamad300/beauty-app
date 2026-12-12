@@ -13,6 +13,7 @@ export const colors = {
   warning: '#F4C77A',
   error: '#E87A7A',
   gold: '#D4A574',
+  border: '#F0E4E8',
 };
 
 export const skinConcernLabels: Record<string, string> = {

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react-native';
 import { colors } from '../constants/theme';
 import ProductCard from '../components/ProductCard';
+import UpdateButton from '../components/UpdateButton';
 import type { Product, RootStackParamList } from '../types';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
@@ -61,6 +62,8 @@ export default function HomeScreen() {
               </View>
             </View>
           </View>
+
+          <UpdateButton />
 
           {/* Quick Scan CTA */}
           <Pressable style={s.scanCta} onPress={() => nav.navigate('SkinAnalysis')}>
