@@ -24,6 +24,15 @@ export default function CameraScanner({ onFrameCaptured, scanning }: CameraScann
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [mountKey, setMountKey] = useState(0);
   const capturedRef = useRef(false);
+  const askedPermissionRef = useRef(false);
+
+  // Ask for camera permission automatically when the scanner opens.
+  useEffect(() => {
+    if (!hasPermission && !askedPermissionRef.current) {
+      askedPermissionRef.current = true;
+      requestPermission();
+    }
+  }, [hasPermission, requestPermission]);
 
   const capture = useCallback(async () => {
     if (!onFrameCaptured) return;

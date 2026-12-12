@@ -18,6 +18,15 @@ type ServerStatus = 'idle' | 'connecting' | 'connected' | 'disconnected' | 'erro
 export default function ARStreamScreen() {
   const insets = useSafeAreaInsets();
   const { hasPermission, requestPermission } = useCameraPermission();
+  const askedPermissionRef = useRef(false);
+
+  // Ask for camera permission automatically when the screen opens.
+  useEffect(() => {
+    if (!hasPermission && !askedPermissionRef.current) {
+      askedPermissionRef.current = true;
+      requestPermission();
+    }
+  }, [hasPermission, requestPermission]);
   const device = useCameraDevice('front');
   const photoOutput = usePhotoOutput({
     targetResolution: CommonResolutions.FHD_4_3,

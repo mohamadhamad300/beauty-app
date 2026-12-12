@@ -172,6 +172,15 @@ export default function ARMakeupScreen() {
   const [currentStyles, setCurrentStyles] = useState<MakeupStyle[]>([]);
   const [showPalette, setShowPalette] = useState(false);
   const initDone = useRef(false);
+  const askedPermissionRef = useRef(false);
+
+  // Ask for camera permission automatically when the screen opens.
+  useEffect(() => {
+    if (!hasPermission && !askedPermissionRef.current) {
+      askedPermissionRef.current = true;
+      requestPermission();
+    }
+  }, [hasPermission, requestPermission]);
 
   const defaultStyles: MakeupStyle[] = useMemo(() => [
     { zone: 'forehead', color: '#F4A460', opacity: 0.35 },
