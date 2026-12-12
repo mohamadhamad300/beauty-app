@@ -62,7 +62,7 @@ jobs:
           ./gradlew assemble${BUILD_TYPE^} --no-daemon
 
       - name: Package OTA update
-        if: env.BUILD_TYPE == 'release'
+        if: ${{ (github.event.inputs.build_type || 'release') == 'release' }}
         env:
           BUILD_TYPE: ${{ github.event.inputs.build_type || 'release' }}
         run: |
@@ -89,7 +89,7 @@ jobs:
           cat manifest.json
 
       - name: Publish OTA update
-        if: env.BUILD_TYPE == 'release'
+        if: ${{ (github.event.inputs.build_type || 'release') == 'release' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ota-latest
