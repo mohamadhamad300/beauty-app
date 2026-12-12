@@ -15,6 +15,8 @@ export interface SkinConcern {
   area: string;
 }
 
+import type { SkinLabMetrics } from '../services/skinLab';
+
 export interface ScanResult {
   timestamp: number;
   skinHealth: number;
@@ -26,6 +28,10 @@ export interface ScanResult {
   tip: string;
   skinType: SkinType;
   skinToneHex: string;
+  /** On-device photo measurements (estimates). Null on demo/mock runs. */
+  labMetrics?: SkinLabMetrics | null;
+  /** Capture-quality warning (too dark/bright/blurry), if any. */
+  qualityWarning?: string | null;
 }
 
 export interface ScanHistoryItem {
@@ -44,7 +50,7 @@ export interface Product {
   brand: string;
   price: number;
   image: string;
-  category: 'cleanser' | 'moisturizer' | 'serum' | 'sunscreen' | 'mask';
+  category: 'cleanser' | 'moisturizer' | 'serum' | 'sunscreen' | 'mask' | 'foundation';
   skinConcerns: string[];
   rating: number;
 }

@@ -21,12 +21,20 @@ const MOCK_PRODUCTS: Product[] = [
   { id: 'p6', name: 'Retinol Serum', brand: 'CeraVe', price: 19.99, image: '', category: 'serum', skinConcerns: ['wrinkles', 'dark_spots'], rating: 4.4 },
   { id: 'p7', name: 'Clay Mask', brand: 'Innisfree', price: 15.99, image: '', category: 'mask', skinConcerns: ['oiliness', 'acne'], rating: 4.2 },
   { id: 'p8', name: 'Centella Cream', brand: 'COSRX', price: 24.99, image: '', category: 'moisturizer', skinConcerns: ['redness'], rating: 4.6 },
+  { id: 'p9', name: 'Silk Matte Foundation W', brand: 'Glow Lab', price: 24.00, image: '', category: 'foundation', skinConcerns: ['undertone:warm'], rating: 4.6 },
+  { id: 'p10', name: 'Silk Matte Foundation C', brand: 'Glow Lab', price: 24.00, image: '', category: 'foundation', skinConcerns: ['undertone:cool'], rating: 4.5 },
+  { id: 'p11', name: 'Silk Matte Foundation N', brand: 'Glow Lab', price: 24.00, image: '', category: 'foundation', skinConcerns: ['undertone:neutral'], rating: 4.7 },
+  { id: 'p12', name: 'Silk Matte Foundation Deep', brand: 'Glow Lab', price: 25.00, image: '', category: 'foundation', skinConcerns: ['undertone:warm', 'dark_spots'], rating: 4.4 },
 ];
 
 function getMatchReason(product: Product, scan: ScanResult): string {
   const hasAcne = scan.acneDetections.length > 0;
   const concernTypes: string[] = scan.concerns.map(c => c.type);
+  const undertone = scan.labMetrics?.undertone;
 
+  if (undertone && product.skinConcerns.includes(`undertone:${undertone}`)) {
+    return `Matches your ${undertone} undertone`;
+  }
   if (product.skinConcerns.includes('acne') && hasAcne) return 'Targets active acne';
   if (product.skinConcerns.some(s => concernTypes.indexOf(s) >= 0)) return 'Addresses your skin concerns';
   return 'Recommended for your skin type';
@@ -37,6 +45,7 @@ function getMatchScore(product: Product, scan: ScanResult): number {
   const concernTypes: string[] = scan.concerns.map(c => c.type);
   for (const pc of product.skinConcerns) {
     if (pc === 'acne' && scan.acneDetections.length > 0) score += 0.3;
+    if (pc === `undertone:${scan.labMetrics?.undertone}`) score += 0.35;
     if (concernTypes.includes(pc)) score += 0.2;
   }
   return Math.min(1, score);

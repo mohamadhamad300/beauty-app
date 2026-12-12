@@ -317,6 +317,27 @@ export default function SkinAnalysisScreen() {
             <Text style={s.adviceText}>{result.tip}</Text>
           </View>
 
+          {result.qualityWarning && (
+            <View style={s.qualityWarning}>
+              <Text style={s.qualityWarningText}>{result.qualityWarning}</Text>
+            </View>
+          )}
+
+          {result.labMetrics && (
+            <View style={s.labCard}>
+              <Text style={s.labTitle}>Skin Lab — photo estimates</Text>
+              <Text style={s.labLine}>
+                Redness: {result.labMetrics.redness}% · Oiliness: {result.labMetrics.oiliness}%
+              </Text>
+              <Text style={s.labLine}>
+                Dryness: {result.labMetrics.dryness}% · Pigmentation: {result.labMetrics.pigmentation}%
+              </Text>
+              <Text style={s.labLine}>
+                Brightness: {result.labMetrics.brightness}/255 · Undertone: {result.labMetrics.undertone}
+              </Text>
+            </View>
+          )}
+
           {/* Browse Products */}
           <Pressable style={s.productsBtn} onPress={handleViewProducts}>
             <Text style={s.productsBtnText}>Browse Recommended Products</Text>
@@ -534,6 +555,11 @@ const s = StyleSheet.create({
   adviceSection: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, backgroundColor: '#FFF8E7', marginHorizontal: 24, marginBottom: 20, padding: 16, borderRadius: 14, borderLeftWidth: 3, borderLeftColor: colors.warning },
   adviceIconWrap: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,107,138,0.15)', alignItems: 'center', justifyContent: 'center', marginTop: 2 },
   adviceText: { flex: 1, fontSize: 14, lineHeight: 20, color: '#6B5C3A' },
+  qualityWarning: { backgroundColor: '#FFF3CD', marginHorizontal: 24, marginBottom: 16, padding: 14, borderRadius: 14, borderLeftWidth: 3, borderLeftColor: colors.warning },
+  qualityWarningText: { color: '#8A6D00', fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  labCard: { backgroundColor: colors.surface, marginHorizontal: 24, marginBottom: 16, padding: 16, borderRadius: 14, gap: 4 },
+  labTitle: { fontSize: 14, fontWeight: '700', color: colors.text, marginBottom: 4 },
+  labLine: { fontSize: 13, color: colors.textLight },
   // Products button
   productsBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: colors.primary, marginHorizontal: 24, marginBottom: 20, paddingVertical: 14, borderRadius: 999 },
   productsBtnText: { fontSize: 16, fontWeight: '700', color: '#fff' },

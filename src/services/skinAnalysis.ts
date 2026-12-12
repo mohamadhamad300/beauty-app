@@ -1,6 +1,7 @@
 import type { ScanResult, SkinConcern, AcneDetection, SkinType } from '../types';
 import { analyzeAcne } from './acneDetection';
 import { calculateSeverity, classifySkinType, generateSkinToneHex } from './severityRating';
+import { analyzeSkinPixels, type SkinLabMetrics } from './skinLab';
 
 const CONCERN_TYPES = ['dryness', 'oiliness', 'redness', 'wrinkles', 'dark_spots'] as const;
 
@@ -107,6 +108,25 @@ function generateConcerns(acneCount: number): SkinConcern[] {
   return concerns;
 }
 
+/** Map on-device Lab photo estimates to concerns (replaces random picks when a photo was analyzed). */
+function concernsFromLab(lab: SkinLabMetrics): SkinConcern[] {
+  const concerns: SkinConcern[] = [];
+  const sev = (v: number): SkinConcern['severity'] => (v >= 75 ? 'high' : v >= 45 ? 'medium' : 'low');
+  if (lab.redness >= 45) {
+    concerns.push({ type: 'redness', severity: sev(lab.redness), area: 'Cheeks' });
+  }
+  if (lab.oiliness >= 45) {
+    concerns.push({ type: 'oiliness', severity: sev(lab.oiliness), area: 'T-zone (forehead & nose)' });
+  }
+  if (lab.pigmentation >= 35) {
+    concerns.push({ type: 'dark_spots', severity: sev(lab.pigmentation), area: 'Cheeks' });
+  }
+  if (lab.dryness >= 50) {
+    concerns.push({ type: 'dryness', severity: sev(lab.dryness), area: 'Cheeks' });
+  }
+  return concerns;
+}
+
 function generateConditionSummary(severity: string, detections: AcneDetection[], concerns: SkinConcern[], skinType: SkinType): string {
   const totalAcne = detections.reduce((s, d) => s + d.count, 0);
   const concernLabels = concerns.map(c => c.type.replace('_', ' ')).join(', ');
@@ -157,11 +177,30 @@ function generateRecommendations(acneTypes: string[], concerns: SkinConcern[], s
 
 export async function runSkinAnalysis(imageUri?: string, imageBase64?: string): Promise<ScanResult> {
   const acneDetections = await analyzeAcne({ imageUri, imageBase64 });
-  const concerns = generateConcerns(acneDetections.length);
-  const skinHealth = Math.max(30, Math.min(98, randomInt(55, 95) - acneDetections.length * 3 - concerns.length * 2));
+  // On-device pixel measurements (only when a real photo was captured;
+  // the no-camera demo path keeps the previous simulated behaviour).
+  const lab = imageUri ? await analyzeSkinPixels(imageUri) : null;
+  const concerns = lab ? concernsFromLab(lab) : generateConcerns(acneDetections.length);
+  const totalAcneCount = acneDetections.reduce((s, d) => s + d.count, 0);
+  const skinHealth = lab
+    ? Math.max(
+        30,
+        Math.min(
+          98,
+          Math.round(
+            100 -
+              lab.redness * 0.25 -
+              lab.pigmentation * 0.2 -
+              lab.oiliness * 0.12 -
+              lab.dryness * 0.12 -
+              totalAcneCount * 1.5,
+          ),
+        ),
+      )
+    : Math.max(30, Math.min(98, randomInt(55, 95) - acneDetections.length * 3 - concerns.length * 2));
   const severity = calculateSeverity({ skinHealth, acneDetections, concerns });
   const skinType = classifySkinType(concerns, acneDetections);
-  const skinToneHex = generateSkinToneHex();
+  const skinToneHex = lab?.toneHex ?? generateSkinToneHex();
   const acneTypes = acneDetections.map(a => a.type);
   const recommendations = generateRecommendations(acneTypes, concerns, skinType);
   const conditionSummary = generateConditionSummary(severity, acneDetections, concerns, skinType);
@@ -178,5 +217,7 @@ export async function runSkinAnalysis(imageUri?: string, imageBase64?: string): 
     tip,
     skinType,
     skinToneHex,
+    labMetrics: lab,
+    qualityWarning: lab?.qualityWarning ?? null,
   };
 }
