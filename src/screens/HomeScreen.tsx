@@ -48,6 +48,8 @@ export default function HomeScreen() {
             </Pressable>
           </View>
 
+          <UpdateButton />
+
           {/* Daily Glow Score */}
           <View style={s.scoreCard}>
             <View style={s.scoreRow}>
@@ -62,8 +64,6 @@ export default function HomeScreen() {
               </View>
             </View>
           </View>
-
-          <UpdateButton />
 
           <Pressable style={s.clinicCard} onPress={() => nav.navigate('ClinicExam')}>
             <View style={s.clinicIconWrap}>

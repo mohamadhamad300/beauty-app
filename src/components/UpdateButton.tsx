@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { View, Text, Pressable, StyleSheet, ActivityIndicator } from 'react-native';
 import { RefreshCw, Download, CheckCircle2, AlertCircle, Rocket } from 'lucide-react-native';
 import { colors } from '../constants/theme';
@@ -21,6 +21,27 @@ type UiState =
 
 export default function UpdateButton() {
   const [state, setState] = useState<UiState>({ kind: 'idle' });
+
+  // Auto-check on mount: if an update is waiting, highlight it immediately
+  // so the user never has to hunt for the button.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const result = await checkForUpdate();
+      if (cancelled) return;
+      if (result.status === 'available') {
+        setState({ kind: 'available', manifest: result.manifest });
+      } else if (result.status === 'requires-native-update') {
+        setState({ kind: 'requires-native' });
+      } else if (result.status === 'up-to-date') {
+        setState({ kind: 'up-to-date' });
+      }
+      // Network errors stay idle silently (manual tap still works).
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handlePress = useCallback(async () => {
     if (state.kind === 'ready') {
