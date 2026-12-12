@@ -17,6 +17,15 @@ export interface SkinConcern {
 
 import type { SkinLabMetrics } from '../services/skinLab';
 
+/** A lesion bounding box from the on-device YOLO detector, normalized 0-1. */
+export interface LesionBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  confidence: number;
+}
+
 export interface ScanResult {
   timestamp: number;
   skinHealth: number;
@@ -32,6 +41,8 @@ export interface ScanResult {
   labMetrics?: SkinLabMetrics | null;
   /** Capture-quality warning (too dark/bright/blurry), if any. */
   qualityWarning?: string | null;
+  /** Real lesion boxes from the on-device detector (normalized 0-1). */
+  lesionBoxes?: LesionBox[];
 }
 
 export interface ScanHistoryItem {
