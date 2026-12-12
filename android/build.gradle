@@ -27,7 +27,12 @@ subprojects {
 }
 
 ext {
-  ndkVersion = "27.0.12077973"
+    buildToolsVersion = "36.0.0"
+    minSdkVersion = 24
+    compileSdkVersion = 36
+    targetSdkVersion = 36
+    ndkVersion = "27.0.12077973"
+    kotlinVersion = "2.1.20"
 }
 
 apply plugin: "com.facebook.react.rootproject"

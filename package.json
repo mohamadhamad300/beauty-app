@@ -23,7 +23,7 @@
     "react-native-fast-tflite": "^3.0.1",
     "react-native-fs": "^2.20.0",
     "react-native-gesture-handler": "~2.31.1",
-    "react-native-image-picker": "^0.22.0",
+    "react-native-image-picker": "^8.3.0",
     "react-native-nitro-image": "^0.15.0",
     "react-native-nitro-modules": "^0.35.7",
     "react-native-reanimated": "4.3.1",
