@@ -5,7 +5,7 @@ import {
 import { Camera, useCameraDevice, useCameraPermission, usePhotoOutput, CommonResolutions } from 'react-native-vision-camera';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Wifi, WifiOff, Send } from 'lucide-react-native';
-import * as FileSystem from 'expo-file-system';
+import RNFS from 'react-native-fs';
 import { colors } from '../constants/theme';
 import { connectARServer, sendFrame, disconnectARServer } from '../services/arWebSocket';
 
@@ -13,7 +13,7 @@ const { width: SCREEN_W } = Dimensions.get('window');
 const CAM_H = SCREEN_W * 4 / 3;
 const CAPTURE_INTERVAL = 600;
 
-type ServerStatus = 'idle' | 'connecting' | 'connected' | 'error';
+type ServerStatus = 'idle' | 'connecting' | 'connected' | 'disconnected' | 'error';
 
 export default function ARStreamScreen() {
   const insets = useSafeAreaInsets();
@@ -27,7 +27,7 @@ export default function ARStreamScreen() {
   const [serverStatus, setServerStatus] = useState<ServerStatus>('idle');
   const [processedImage, setProcessedImage] = useState<string | null>(null);
   const [camError, setCamError] = useState<string | null>(null);
-  const [serverAddress, setServerAddress] = useState('ws://10.0.0.23:4001');
+  const [serverAddress, setServerAddress] = useState('ws://192.168.1.106:4001');
   const streamRef = useRef(false);
   const frameSent = useRef(0);
   const frameRcvd = useRef(0);
@@ -58,14 +58,10 @@ export default function ARStreamScreen() {
     setTimeout(() => { if (!timedOut) busyRef.current = false; }, 3000);
     try {
       const photo = await photoOutput.capturePhoto({
-        qualityPrioritization: 'speed',
-        quality: 0.3,
         enableShutterSound: false,
       }, {});
       const photoPath = await photo.saveToTemporaryFileAsync();
-      const base64 = await FileSystem.readAsStringAsync(photoPath, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
+      const base64 = await RNFS.readFile(photoPath.replace(/^file:\/\//, ''), 'base64');
       photo.dispose();
       frameSent.current += 1;
       sendFrame(base64);

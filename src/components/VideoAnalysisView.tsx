@@ -1,6 +1,6 @@
 import { useRef, useEffect, useState } from 'react';
 import { View, Text, Image, Animated, StyleSheet, Dimensions } from 'react-native';
-import { VideoView, useVideoPlayer } from 'expo-video';
+import Video from 'react-native-video';
 import { colors } from '../constants/theme';
 import { getMarkerColor } from '../services/acneDetection';
 import type { ScanResult } from '../types';
@@ -37,7 +37,6 @@ function VideoMarker({ marker, delay }: { marker: MarkerData; delay: number }) {
 }
 
 export default function VideoAnalysisView({ videoUri, result }: { videoUri: string; result: ScanResult }) {
-  const player = useVideoPlayer(videoUri, p => { p.loop = true; });
   const videoW = W - 48;
   const videoH = videoW * 0.5625;
   const marginX = 24;
@@ -60,11 +59,13 @@ export default function VideoAnalysisView({ videoUri, result }: { videoUri: stri
   return (
     <View style={st.container}>
       <View style={st.videoWrap}>
-        <VideoView
-          player={player}
+        <Video
+          source={{ uri: videoUri }}
           style={{ width: videoW, height: videoH }}
-          contentFit="contain"
-          nativeControls={true}
+          controls={true}
+          paused={false}
+          repeat={true}
+          resizeMode="contain"
         />
         <View style={st.markersLayer}>
           {markers.map((m, i) => (

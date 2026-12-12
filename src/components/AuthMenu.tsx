@@ -88,6 +88,11 @@ const s = StyleSheet.create({
   btnPrimary: {
     backgroundColor: colors.primary,
   },
+  btn: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: colors.primary, paddingVertical: 8, paddingHorizontal: 12,
+    borderRadius: 16,
+  },
   btnText: {
     color: '#fff', fontSize: 14, fontWeight: '600',
   },

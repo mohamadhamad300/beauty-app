@@ -1,7 +1,6 @@
 import { useRef, useEffect, useState, useCallback } from 'react';
 import { View, Text, Pressable, StyleSheet, ActivityIndicator, Dimensions } from 'react-native';
-import { CameraView } from 'expo-camera';
-import { Camera } from 'expo-camera';
+import { Camera, useCameraDevice, useCameraPermission, usePhotoOutput, usePreviewOutput, CommonResolutions } from 'react-native-vision-camera';
 import { RefreshCw, Camera as CameraIcon } from 'lucide-react-native';
 import { colors } from '../constants/theme';
 
@@ -13,71 +12,51 @@ interface CameraScannerProps {
 }
 
 export default function CameraScanner({ onFrameCaptured, scanning }: CameraScannerProps) {
-  const cameraRef = useRef<CameraView>(null);
-  const [permission, setPermission] = useState<boolean | null>(null);
-  const [cameraReady, setCameraReady] = useState(false);
-  const [cameraError, setCameraError] = useState<string | null>(null);
+  const { hasPermission, requestPermission } = useCameraPermission();
   const [facing, setFacing] = useState<'front' | 'back'>('front');
+  const device = useCameraDevice(facing);
+  const previewOutput = usePreviewOutput();
+  const photoOutput = usePhotoOutput({
+    targetResolution: CommonResolutions.FHD_4_3,
+    qualityPrioritization: 'balanced',
+    quality: 0.85,
+  });
+  const [cameraError, setCameraError] = useState<string | null>(null);
   const [mountKey, setMountKey] = useState(0);
   const capturedRef = useRef(false);
-
-  useEffect(() => {
-    (async () => {
-      const { granted } = await Camera.requestCameraPermissionsAsync();
-      setPermission(granted);
-    })();
-  }, [mountKey]);
-
-  useEffect(() => {
-    if (!cameraReady) {
-      const timer = setTimeout(() => {
-        if (!cameraReady && permission) {
-          setCameraError('Camera did not start. Try switching camera or restarting.');
-        }
-      }, 15000);
-      return () => clearTimeout(timer);
-    }
-  }, [cameraReady, permission]);
-
-  const handleMountError = useCallback((event: { message: string }) => {
-    setCameraError(event.message);
-  }, []);
 
   const capture = useCallback(async () => {
     if (!onFrameCaptured) return;
     for (let i = 0; i < 5; i++) {
-      if (cameraRef.current) {
-        try {
-          const photo = await cameraRef.current.takePictureAsync({ quality: 0.8 });
-          if (photo?.uri) {
-            onFrameCaptured(photo.uri);
-            return;
-          }
-        } catch {}
-      }
+      try {
+        const photo = await photoOutput.capturePhoto({ enableShutterSound: false }, {});
+        const path = await photo.saveToTemporaryFileAsync();
+        photo.dispose();
+        if (path) {
+          onFrameCaptured(path.startsWith('file://') ? path : `file://${path}`);
+          return;
+        }
+      } catch {}
       await new Promise(r => setTimeout(r, 200));
     }
-  }, [onFrameCaptured]);
+  }, [onFrameCaptured, photoOutput]);
 
   useEffect(() => {
-    if (scanning && !capturedRef.current && cameraReady) {
+    if (scanning && !capturedRef.current && device && hasPermission) {
       capturedRef.current = true;
       const timer = setTimeout(capture, 1500);
       return () => clearTimeout(timer);
     }
     if (!scanning) capturedRef.current = false;
-  }, [scanning, cameraReady, capture]);
+  }, [scanning, device, hasPermission, capture]);
 
   const retry = useCallback(() => {
-    setCameraReady(false);
     setCameraError(null);
     setMountKey(k => k + 1);
   }, []);
 
   const toggleFacing = useCallback(() => {
     setFacing(f => (f === 'front' ? 'back' : 'front'));
-    setCameraReady(false);
-    setCameraError(null);
     setMountKey(k => k + 1);
   }, []);
 
@@ -100,38 +79,36 @@ export default function CameraScanner({ onFrameCaptured, scanning }: CameraScann
     );
   }
 
-  if (permission === false) {
+  if (!hasPermission) {
     return (
       <View style={[s.flex, s.center]}>
         <Text style={s.permissionTitle}>Camera Access Needed</Text>
-        <Text style={s.permissionDesc}>Allow camera access in settings to scan your skin.</Text>
-        <Pressable style={s.btn} onPress={retry}>
-          <Text style={s.btnText}>Check Permission</Text>
+        <Text style={s.permissionDesc}>Allow camera access to scan your skin.</Text>
+        <Pressable style={s.btn} onPress={requestPermission}>
+          <Text style={s.btnText}>Grant Permission</Text>
         </Pressable>
       </View>
     );
   }
 
-  if (permission === null) {
+  if (!device) {
     return (
       <View style={[s.flex, s.center]}>
         <ActivityIndicator size="large" color={colors.primary} />
-        <Text style={s.loadingText}>Requesting camera access...</Text>
+        <Text style={s.loadingText}>Starting camera...</Text>
       </View>
     );
   }
 
   return (
     <View style={s.flex}>
-      <CameraView
+      <Camera
         key={mountKey}
-        ref={cameraRef}
-        facing={facing}
-        mode="picture"
         style={{ width: W, height: H }}
-        active={true}
-        onCameraReady={() => setCameraReady(true)}
-        onMountError={handleMountError}
+        device={device}
+        isActive={true}
+        outputs={[previewOutput, photoOutput]}
+        onError={(e) => setCameraError(e.message)}
       />
       <Pressable style={s.flipBtn} onPress={toggleFacing}>
         <RefreshCw size={20} color="#fff" />
@@ -145,10 +122,10 @@ const s = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background, paddingHorizontal: 32 },
   permissionTitle: { fontSize: 20, fontWeight: '700', color: colors.text, textAlign: 'center', marginBottom: 12 },
   permissionDesc: { fontSize: 14, color: colors.textLight, textAlign: 'center', lineHeight: 20, marginBottom: 24 },
-  errorTitle: { fontSize: 18, color: '#E87A7A', fontWeight: '700', marginTop: 16, marginBottom: 8 },
+  errorTitle: { fontSize: 18, fontWeight: '700', marginTop: 16, marginBottom: 8, color: '#E87A7A' },
   errorDesc: { fontSize: 13, color: colors.textLight, textAlign: 'center', lineHeight: 20, marginBottom: 24 },
   loadingText: { color: colors.textLight, fontSize: 15, marginTop: 16 },
-  btn: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.primary, paddingHorizontal: 24, paddingVertical: 12, borderRadius: 999 },
-  btnText: { fontWeight: '600', color: '#fff', fontSize: 14 },
+  btn: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.primary, paddingVertical: 12, paddingHorizontal: 24, borderRadius: 999 },
+  btnText: { color: '#fff', fontSize: 14, fontWeight: '600' },
   flipBtn: { position: 'absolute', bottom: 100, right: 24, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'center', justifyContent: 'center' },
 });

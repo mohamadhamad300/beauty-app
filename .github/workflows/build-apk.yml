@@ -8,11 +8,11 @@ on:
       build_type:
         description: 'Build type'
         required: true
-        default: 'debug'
+        default: 'release'
         type: choice
         options:
-          - debug
           - release
+          - debug
 
 jobs:
   build:
@@ -33,6 +33,12 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      - name: TypeScript check
+        run: npx tsc --noEmit
+
+      - name: Accept Android licenses
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+
       - name: Make gradlew executable
         run: chmod +x android/gradlew
 
@@ -46,7 +52,7 @@ jobs:
 
       - name: Build APK
         env:
-          BUILD_TYPE: ${{ github.event.inputs.build_type || 'debug' }}
+          BUILD_TYPE: ${{ github.event.inputs.build_type || 'release' }}
         run: |
           cd android
           export GRADLE_OPTS="-Xmx6g"
@@ -54,5 +60,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: app-${{ github.event.inputs.build_type || 'debug' }}
-          path: android/app/build/outputs/apk/${{ github.event.inputs.build_type || 'debug' }}/app-${{ github.event.inputs.build_type || 'debug' }}.apk
+          name: app-${{ github.event.inputs.build_type || 'release' }}
+          path: android/app/build/outputs/apk/${{ github.event.inputs.build_type || 'release' }}/app-${{ github.event.inputs.build_type || 'release' }}.apk

@@ -5,5 +5,5 @@ set PATH=H:\Elixir\bin;%PATH%
 echo Starting Elixir AR Backend...
 echo WebSocket: ws://10.0.0.23:4001/ws
 echo.
-mix run --no-halt
+mix phx.server
 pause

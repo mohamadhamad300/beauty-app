@@ -3,7 +3,7 @@ import { View, Text, Pressable, StyleSheet, ScrollView, Alert, ActivityIndicator
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Video, Upload, Sparkles, X, ChevronRight, Camera } from 'lucide-react-native';
-import * as ImagePicker from 'expo-image-picker';
+import { launchImageLibrary } from 'react-native-image-picker';
 import VideoAnalysisView from '../components/VideoAnalysisView';
 import MedicalDisclaimer from '../components/MedicalDisclaimer';
 import { colors } from '../constants/theme';
@@ -19,19 +19,15 @@ export default function VideoScannerScreen() {
   const [loading, setLoading] = useState(false);
 
   const pickVideo = useCallback(async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Permission Required', 'Please allow access to your photo library to select a video.');
+    const res = await launchImageLibrary({ mediaType: 'video', selectionLimit: 1 });
+    if (res.didCancel) return;
+    if (res.errorCode) {
+      Alert.alert('Error', res.errorMessage ?? 'Could not pick a video.');
       return;
     }
-
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['videos'],
-      quality: 1,
-    });
-
-    if (!res.canceled && res.assets[0]) {
-      setVideoUri(res.assets[0].uri);
+    const uri = res.assets?.[0]?.uri;
+    if (uri) {
+      setVideoUri(uri);
       setResult(null);
     }
   }, []);

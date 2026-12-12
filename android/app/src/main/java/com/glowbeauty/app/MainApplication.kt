@@ -1,7 +1,6 @@
-package com.helloworld
+package com.glowbeauty.app
 
 import android.app.Application
-import android.content.res.Configuration
 import android.preference.PreferenceManager
 
 import com.facebook.react.PackageList
@@ -10,15 +9,15 @@ import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.ReactPackage
 import com.facebook.react.ReactHost
 import com.facebook.react.common.ReleaseLevel
+import com.facebook.react.common.annotations.UnstableReactNativeAPI
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint
+import com.facebook.react.defaults.DefaultReactHost
 
-import expo.modules.ApplicationLifecycleDispatcher
-import expo.modules.ExpoReactHostFactory
-
+@OptIn(UnstableReactNativeAPI::class)
 class MainApplication : Application(), ReactApplication {
 
   override val reactHost: ReactHost by lazy {
-    ExpoReactHostFactory.getDefaultReactHost(
+    DefaultReactHost.getDefaultReactHost(
       context = applicationContext,
       packageList =
         PackageList(this).packages.apply {
@@ -32,7 +31,7 @@ class MainApplication : Application(), ReactApplication {
     super.onCreate()
     PreferenceManager.getDefaultSharedPreferences(this)
       .edit()
-      .putString("debug_http_host", "10.0.0.23:8081")
+      .putString("debug_http_host", "192.168.1.106:8081")
       .apply()
     DefaultNewArchitectureEntryPoint.releaseLevel = try {
       ReleaseLevel.valueOf(BuildConfig.REACT_NATIVE_RELEASE_LEVEL.uppercase())
@@ -40,11 +39,5 @@ class MainApplication : Application(), ReactApplication {
       ReleaseLevel.STABLE
     }
     loadReactNative(this)
-    ApplicationLifecycleDispatcher.onApplicationCreate(this)
-  }
-
-  override fun onConfigurationChanged(newConfig: Configuration) {
-    super.onConfigurationChanged(newConfig)
-    ApplicationLifecycleDispatcher.onConfigurationChanged(this, newConfig)
   }
 }

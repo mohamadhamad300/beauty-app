@@ -2,9 +2,10 @@ import { useEffect } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AppNavigator from './src/navigation/AppNavigator';
 import { configureAI } from './src/services/acneDetection';
+import { GOOGLE_VISION_API_KEY, GEMINI_API_KEY } from './src/config';
 
-const VISION_KEY = process.env.EXPO_PUBLIC_GOOGLE_VISION_API_KEY ?? '';
-const GEMINI_KEY = process.env.EXPO_PUBLIC_GEMINI_API_KEY ?? '';
+const VISION_KEY = GOOGLE_VISION_API_KEY;
+const GEMINI_KEY = GEMINI_API_KEY;
 
 export default function App() {
   useEffect(() => {

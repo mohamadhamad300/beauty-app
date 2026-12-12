@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { View, Text, StyleSheet, Pressable, Dimensions, Alert, Platform } from 'react-native';
 import { Camera, useCameraDevice, useCameraPermission, usePhotoOutput, usePreviewOutput, CommonResolutions } from 'react-native-vision-camera';
-import { Canvas, RoundedRect, Group, Oval, Path, Skia, BlendMode } from '@shopify/react-native-skia';
+import { Canvas, RoundedRect, Group, Oval, Path, Skia } from '@shopify/react-native-skia';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Save, EyeOff } from 'lucide-react-native';
 import { colors } from '../constants/theme';
@@ -102,7 +102,7 @@ function MakeupOverlay({ zones, styles }: { zones: FaceZones; styles: MakeupStyl
               color={s.color}
               opacity={opacity}
               style="fill"
-              blendMode={BlendMode.Screen}
+              blendMode="screen"
             />
           );
         }
@@ -119,7 +119,7 @@ function MakeupOverlay({ zones, styles }: { zones: FaceZones; styles: MakeupStyl
               height={h}
               color={s.color}
               opacity={opacity}
-              blendMode={BlendMode.Screen}
+              blendMode="screen"
             />
           );
         }
@@ -134,7 +134,7 @@ function MakeupOverlay({ zones, styles }: { zones: FaceZones; styles: MakeupStyl
             r={Math.min(z.w, z.h) * 0.3}
             color={s.color}
             opacity={opacity}
-            blendMode={BlendMode.Screen}
+            blendMode="screen"
           />
         );
       })}
