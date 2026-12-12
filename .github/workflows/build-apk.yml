@@ -101,6 +101,7 @@ jobs:
           files: |
             update.zip
             manifest.json
+            android/app/build/outputs/apk/release/app-release.apk
 
       - uses: actions/upload-artifact@v4
         with:

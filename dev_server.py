@@ -110,7 +110,15 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
             self.send_json({"logs": build_log[-50:]})
         elif path == "/api/download":
             kind = params.get("type", ["release"])[0]
-            apk = RELEASE_APK if kind == "release" else DEBUG_APK
+            if kind == "release":
+                # Fresh CI-built APK from the public rolling GitHub release
+                # (no GitHub login needed on the phone). The locally built
+                # file may be stale, so always prefer the published asset.
+                self.send_response(302)
+                self.send_header("Location", f"https://github.com/{GITHUB_REPO}/releases/download/ota-latest/app-release.apk")
+                self.end_headers()
+                return
+            apk = DEBUG_APK
             if os.path.exists(apk):
                 size = os.path.getsize(apk)
                 self.send_response(200)
