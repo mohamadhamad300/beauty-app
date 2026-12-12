@@ -61,6 +61,7 @@ export type RootStackParamList = {
   ARStream: undefined;
   SignIn: undefined;
   Register: undefined;
+  ClinicExam: undefined;
 };
 
 export type TabParamList = {

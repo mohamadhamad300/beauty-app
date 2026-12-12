@@ -16,6 +16,7 @@ import ProductMatchScreen from '../screens/ProductMatchScreen';
 import ScanHistoryScreen from '../screens/ScanHistoryScreen';
 import SignInScreen from '../screens/SignInScreen';
 import RegisterScreen from '../screens/RegisterScreen';
+import ClinicExamScreen from '../screens/ClinicExamScreen';
 import type { RootStackParamList, TabParamList } from '../types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -144,6 +145,11 @@ export default function AppNavigator() {
           <Stack.Screen
             name="Register"
             component={RegisterScreen}
+            options={{ animation: 'slide_from_right' }}
+          />
+          <Stack.Screen
+            name="ClinicExam"
+            component={ClinicExamScreen}
             options={{ animation: 'slide_from_right' }}
           />
         </Stack.Navigator>

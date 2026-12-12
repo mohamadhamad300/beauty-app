@@ -27,6 +27,8 @@ declare module 'lucide-react-native' {
   export const Droplets: LucideIcon;
   export const Eye: LucideIcon;
   export const EyeOff: LucideIcon;
+  export const FileText: LucideIcon;
+  export const Flashlight: LucideIcon;
   export const FlaskConical: LucideIcon;
   export const Home: LucideIcon;
   export const Leaf: LucideIcon;
@@ -36,6 +38,7 @@ declare module 'lucide-react-native' {
   export const Minus: LucideIcon;
   export const Palette: LucideIcon;
   export const RefreshCw: LucideIcon;
+  export const Ruler: LucideIcon;
   export const Rocket: LucideIcon;
   export const Save: LucideIcon;
   export const Scan: LucideIcon;
@@ -45,6 +48,7 @@ declare module 'lucide-react-native' {
   export const ShoppingCart: LucideIcon;
   export const Sparkles: LucideIcon;
   export const Star: LucideIcon;
+  export const Stethoscope: LucideIcon;
   export const Sun: LucideIcon;
   export const SunMedium: LucideIcon;
   export const TrendingDown: LucideIcon;
