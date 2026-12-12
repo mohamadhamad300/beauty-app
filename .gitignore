@@ -1,4 +1,5 @@
 node_modules/
+local-artifacts/
 .expo/
 dist/
 *.jks
