@@ -26,3 +26,6 @@ __pycache__/
 *.apk
 
 ml_venv/
+ml_backend/yolov5/
+ml_backend/models/acne_tflite/
+ml_backend/models/*.onnx

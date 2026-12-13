@@ -146,10 +146,6 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
-    // Flex delegate so the converted acne YOLOv5 TFLite (contains Select TF ops
-    // such as FlexSplitV) can run on-device via react-native-fast-tflite.
-    implementation("com.google.ai.edge.litert:litert-select-tf-ops:1.4.0")
-
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")
     } else {
