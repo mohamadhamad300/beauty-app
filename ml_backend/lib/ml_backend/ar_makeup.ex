@@ -5,8 +5,8 @@ defmodule MlBackend.ARMakeup do
     GenServer.start_link(__MODULE__, nil, name: __MODULE__)
   end
 
-  def process_frame(jpeg_bytes) when is_binary(jpeg_bytes) do
-    GenServer.call(__MODULE__, {:process_frame, jpeg_bytes}, :infinity)
+  def process_frame(jpeg_bytes, regions \\ nil) when is_binary(jpeg_bytes) do
+    GenServer.call(__MODULE__, {:process_frame, jpeg_bytes, regions}, :infinity)
   end
 
   @impl true
@@ -20,7 +20,10 @@ defmodule MlBackend.ARMakeup do
   end
 
   @impl true
-  def handle_call({:process_frame, jpeg_bytes}, from, %{port: port} = state) do
+  def handle_call({:process_frame, jpeg_bytes, regions}, from, %{port: port} = state) do
+    if is_list(regions) and regions != [] do
+      Port.command(port, Jason.encode!(%{regions: regions}))
+    end
     Port.command(port, jpeg_bytes)
     {:noreply, %{state | caller: from}}
   end

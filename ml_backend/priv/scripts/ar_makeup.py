@@ -1,5 +1,6 @@
 import sys
 import struct
+import json
 import signal
 
 running = True
@@ -46,10 +47,18 @@ LIPS_INNER = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 3
 LIPS_OUTER = [61, 146, 91, 181, 184, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185]
 FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109, 10]
 
+# Nose region (bridge + tip + alae) and the two side lines used for shading.
+NOSE_HULL = [168, 6, 197, 195, 5, 4, 1, 2, 98, 129, 49, 48, 64, 115, 220, 45,
+             275, 440, 344, 278, 439, 279, 294, 327, 358, 326]
+NOSE_SIDE_L = [168, 6, 197, 195, 5, 4]
+NOSE_SIDE_R = [168, 2, 326, 327, 294, 278]
+
+# Selectable makeup regions. Default = everything (previous behaviour).
+REGIONS_ALL = ["lips", "eyes", "nose", "face", "blush", "landmarks"]
+
 def get_pts(landmarks, w, h, indices):
     return [(int(landmarks[i].x * w), int(landmarks[i].y * h)) for i in indices if i < len(landmarks)]
 
-DRAW_LANDMARKS = True
 LANDMARK_COLOR = (0, 255, 0)
 EYE_OUTLINE_COLOR = (255, 255, 0)
 LIP_OUTLINE_COLOR = (0, 200, 255)
@@ -61,49 +70,59 @@ def draw_contour(img, pts, color, thickness=2):
     hull = cv2.convexHull(pts_arr)
     cv2.polylines(img, [hull], isClosed=True, color=color, thickness=thickness)
 
-def draw_makeup(img, face_landmarks):
+def draw_makeup(img, face_landmarks, regions=None):
+    regions = set(regions or REGIONS_ALL)
     h, w, _ = img.shape
     overlay = img.copy()
     detection = img.copy()
 
-    for name, indices, color in [
-        ("lips", LIPS_OUTER + LIPS_INNER, (60, 60, 220)),
-        ("left_eye", LEFT_EYE_IDS, (180, 100, 200)),
-        ("right_eye", RIGHT_EYE_IDS, (180, 100, 200)),
-    ]:
-        pts = get_pts(face_landmarks, w, h, indices)
+    if "lips" in regions:
+        pts = get_pts(face_landmarks, w, h, LIPS_OUTER + LIPS_INNER)
         if pts:
-            hull = cv2.convexHull(np.array(pts))
-            cv2.fillConvexPoly(overlay, hull, color)
+            cv2.fillConvexPoly(overlay, cv2.convexHull(np.array(pts)), (60, 60, 220))
 
-    all_pts = [(int(lm.x * w), int(lm.y * h)) for lm in face_landmarks]
-    if all_pts:
-        face_hull = cv2.convexHull(np.array(all_pts))
-        face_mask = np.zeros((h, w), dtype=np.uint8)
-        cv2.fillConvexPoly(face_mask, face_hull, 255)
+    if "eyes" in regions:
+        for indices in (LEFT_EYE_IDS, RIGHT_EYE_IDS):
+            pts = get_pts(face_landmarks, w, h, indices)
+            if pts:
+                cv2.fillConvexPoly(overlay, cv2.convexHull(np.array(pts)), (180, 100, 200))
 
-        lips_mask = np.zeros((h, w), dtype=np.uint8)
-        lips_pts = get_pts(face_landmarks, w, h, LIPS_OUTER + LIPS_INNER)
-        if lips_pts:
-            cv2.fillConvexPoly(lips_mask, cv2.convexHull(np.array(lips_pts)), 255)
+    if "face" in regions:
+        all_pts = [(int(lm.x * w), int(lm.y * h)) for lm in face_landmarks]
+        if all_pts:
+            face_mask = np.zeros((h, w), dtype=np.uint8)
+            cv2.fillConvexPoly(face_mask, cv2.convexHull(np.array(all_pts)), 255)
 
-        foundation_mask = cv2.subtract(face_mask, lips_mask)
-        overlay[np.where(foundation_mask > 0)] = (220, 180, 160)
+            lips_mask = np.zeros((h, w), dtype=np.uint8)
+            lips_pts = get_pts(face_landmarks, w, h, LIPS_OUTER + LIPS_INNER)
+            if lips_pts:
+                cv2.fillConvexPoly(lips_mask, cv2.convexHull(np.array(lips_pts)), 255)
+
+            foundation_mask = cv2.subtract(face_mask, lips_mask)
+            overlay[np.where(foundation_mask > 0)] = (220, 180, 160)
 
     result = cv2.addWeighted(overlay, 0.45, img, 0.55, 0)
 
-    for name, indices, color in [
-        ("blush_left", [50, 117, 118, 119, 120, 121, 123, 50], (200, 140, 180)),
-        ("blush_right", [280, 425, 426, 427, 428, 429, 430, 280], (200, 140, 180)),
-    ]:
-        pts = get_pts(face_landmarks, w, h, indices)
+    if "nose" in regions:
+        pts = get_pts(face_landmarks, w, h, NOSE_HULL)
         if pts:
-            hull = cv2.convexHull(np.array(pts))
             m = np.zeros((h, w, 3), dtype=np.uint8)
-            cv2.fillConvexPoly(m, hull, color)
-            result = cv2.addWeighted(result, 1.0, m, 0.25, 0)
+            cv2.fillConvexPoly(m, cv2.convexHull(np.array(pts)), (235, 228, 255))
+            result = cv2.addWeighted(result, 1.0, m, 0.18, 0)
+        for side in (NOSE_SIDE_L, NOSE_SIDE_R):
+            pts = get_pts(face_landmarks, w, h, side)
+            if len(pts) > 1:
+                cv2.polylines(result, [np.array(pts, dtype=np.int32)], False, (120, 90, 70), 2)
 
-    if DRAW_LANDMARKS:
+    if "blush" in regions:
+        for indices in ([50, 117, 118, 119, 120, 121, 123, 50], [280, 425, 426, 427, 428, 429, 430, 280]):
+            pts = get_pts(face_landmarks, w, h, indices)
+            if pts:
+                m = np.zeros((h, w, 3), dtype=np.uint8)
+                cv2.fillConvexPoly(m, cv2.convexHull(np.array(pts)), (200, 140, 180))
+                result = cv2.addWeighted(result, 1.0, m, 0.25, 0)
+
+    if "landmarks" in regions:
         for name, indices, color, label in [
             ("left_eye", LEFT_EYE_IDS, EYE_OUTLINE_COLOR, "L-EYE"),
             ("right_eye", RIGHT_EYE_IDS, EYE_OUTLINE_COLOR, "R-EYE"),
@@ -125,7 +144,7 @@ def draw_makeup(img, face_landmarks):
 
     return result
 
-def process_frame(jpeg_bytes):
+def process_frame(jpeg_bytes, regions=None):
     np_arr = np.frombuffer(jpeg_bytes, np.uint8)
     img = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
     if img is None:
@@ -136,7 +155,7 @@ def process_frame(jpeg_bytes):
     result = landmarker.detect(mp_image)
 
     if result and result.face_landmarks:
-        result_img = draw_makeup(img, result.face_landmarks[0])
+        result_img = draw_makeup(img, result.face_landmarks[0], regions)
     else:
         result_img = img
 
@@ -146,16 +165,25 @@ def process_frame(jpeg_bytes):
     return buf.tobytes()
 
 def main():
+    regions = None
     while running:
         size_bytes = sys.stdin.buffer.read(4)
         if not size_bytes or len(size_bytes) < 4:
             break
         size = struct.unpack('>I', size_bytes)[0]
-        jpeg_bytes = sys.stdin.buffer.read(size)
-        if len(jpeg_bytes) < size:
+        payload = sys.stdin.buffer.read(size)
+        if len(payload) < size:
             break
 
-        result = process_frame(jpeg_bytes)
+        # A JSON packet updates the selected makeup regions; a JPEG packet is a frame.
+        if payload[:1] == b'{':
+            try:
+                regions = json.loads(payload).get("regions", regions)
+            except ValueError:
+                pass
+            continue
+
+        result = process_frame(payload, regions)
 
         sys.stdout.buffer.write(struct.pack('>I', len(result)))
         sys.stdout.buffer.write(result)

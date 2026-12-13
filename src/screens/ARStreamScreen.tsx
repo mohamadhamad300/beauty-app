@@ -13,6 +13,16 @@ const { width: SCREEN_W } = Dimensions.get('window');
 const CAM_H = SCREEN_W * 4 / 3;
 const CAPTURE_INTERVAL = 600;
 
+const REGION_OPTIONS = [
+  { key: 'lips', label: 'شفايف' },
+  { key: 'eyes', label: 'عيون' },
+  { key: 'nose', label: 'أنف' },
+  { key: 'face', label: 'وجه' },
+  { key: 'blush', label: 'بلاش' },
+] as const;
+
+type RegionKey = (typeof REGION_OPTIONS)[number]['key'];
+
 type ServerStatus = 'idle' | 'connecting' | 'connected' | 'disconnected' | 'error';
 
 export default function ARStreamScreen() {
@@ -37,6 +47,11 @@ export default function ARStreamScreen() {
   const [processedImage, setProcessedImage] = useState<string | null>(null);
   const [camError, setCamError] = useState<string | null>(null);
   const [serverAddress, setServerAddress] = useState('ws://192.168.1.106:4005');
+  const [regions, setRegions] = useState<Record<RegionKey, boolean>>({
+    lips: true, eyes: true, nose: true, face: true, blush: true,
+  });
+  const regionsRef = useRef(regions);
+  useEffect(() => { regionsRef.current = regions; }, [regions]);
   const streamRef = useRef(false);
   const frameSent = useRef(0);
   const frameRcvd = useRef(0);
@@ -73,7 +88,8 @@ export default function ARStreamScreen() {
       const base64 = await RNFS.readFile(photoPath.replace(/^file:\/\//, ''), 'base64');
       photo.dispose();
       frameSent.current += 1;
-      sendFrame(base64);
+      const activeRegions = REGION_OPTIONS.filter((r) => regionsRef.current[r.key]).map((r) => r.key);
+      sendFrame(base64, activeRegions);
       setStats(`→${frameSent.current}  ←${frameRcvd.current}`);
     } catch (e: any) {
       timedOut = true;
@@ -176,6 +192,17 @@ export default function ARStreamScreen() {
         </View>
       )}
 
+      <View style={s.regionsRow}>
+        {REGION_OPTIONS.map((r) => (
+          <Pressable
+            key={r.key}
+            onPress={() => setRegions((prev) => ({ ...prev, [r.key]: !prev[r.key] }))}
+            style={[s.chip, regions[r.key] && s.chipOn]}>
+            <Text style={[s.chipText, regions[r.key] && s.chipTextOn]}>{r.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+
       <View style={s.controls}>
         {!isStreaming ? (
           <Pressable style={s.testBtn} onPress={startStream}>
@@ -208,6 +235,17 @@ const s = StyleSheet.create({
   errorBox: { backgroundColor: '#3a1a1a', padding: 10, margin: 8, borderRadius: 8 },
   errorText: { color: '#F44336', fontSize: 13 },
   controls: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 12, padding: 20 },
+  regionsRow: {
+    flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center',
+    gap: 8, paddingHorizontal: 12, paddingTop: 10,
+  },
+  chip: {
+    paddingVertical: 8, paddingHorizontal: 14, borderRadius: 20,
+    backgroundColor: '#2c2c2c', borderWidth: 1, borderColor: '#444',
+  },
+  chipOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  chipText: { color: '#aaa', fontSize: 14, fontWeight: '600' },
+  chipTextOn: { color: '#fff' },
   testBtn: {
     flexDirection: 'row', alignItems: 'center', backgroundColor: colors.primary,
     paddingVertical: 16, paddingHorizontal: 32, borderRadius: 14, gap: 10,

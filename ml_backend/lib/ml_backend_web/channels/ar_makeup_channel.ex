@@ -7,9 +7,9 @@ defmodule MlBackendWeb.ARMakeupChannel do
   end
 
   @impl true
-  def handle_in("frame", %{"data" => base64_frame}, socket) do
+  def handle_in("frame", %{"data" => base64_frame} = payload, socket) do
     frame_bytes = Base.decode64!(base64_frame)
-    case MlBackend.ARMakeup.process_frame(frame_bytes) do
+    case MlBackend.ARMakeup.process_frame(frame_bytes, payload["regions"]) do
       {:ok, processed_bytes} ->
         push(socket, "frame", %{"data" => Base.encode64(processed_bytes)})
       {:error, reason} ->

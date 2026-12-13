@@ -43,9 +43,13 @@ export function connectARServer(
     .receive('timeout', () => onStatus('error', 'join timeout'));
 }
 
-export function sendFrame(base64jpeg: string) {
+export function sendFrame(base64jpeg: string, regions?: string[]) {
   if (channel) {
-    channel.push('frame', { data: base64jpeg });
+    const payload: { data: string; regions?: string[] } = { data: base64jpeg };
+    if (regions && regions.length) {
+      payload.regions = regions;
+    }
+    channel.push('frame', payload);
   }
 }
 
