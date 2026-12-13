@@ -5,6 +5,11 @@
 
 ## 1) مخطط تدفق البيانات
 
+> **أين يعيش السيرفر؟** تطبيق Phoenix داخل `ml_backend` نفسه (منفذ 4001 من `config/config.exs`):
+> `lib/ml_backend_web/user_socket.ex` (توجيه القناة)، `lib/ml_backend_web/channels/ar_makeup_channel.ex`
+> (`join "ar_makeup:lobby"`، `handle_in "frame"`)، و`lib/ml_backend/ar_makeup.ex` (إدارة عامل Python).
+> التشغيل من `ml_backend`: `mix phx.server` (يحتاج Postgres على 5432).
+
 ```
  [هاتف] ARStreamScreen.tsx
    كاميرا أمامية (vision-camera)
