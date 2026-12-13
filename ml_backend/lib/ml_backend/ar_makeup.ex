@@ -26,7 +26,7 @@ defmodule MlBackend.ARMakeup do
   end
 
   @impl true
-  def handle_info({port, {:data, data}}, %{port: port, caller: caller} = state) when is_pid(caller) do
+  def handle_info({port, {:data, data}}, %{port: port, caller: caller} = state) when not is_nil(caller) do
     GenServer.reply(caller, {:ok, data})
     {:noreply, %{state | caller: nil}}
   end

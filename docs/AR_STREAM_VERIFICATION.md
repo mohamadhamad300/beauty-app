@@ -5,7 +5,7 @@
 
 ## 1) مخطط تدفق البيانات
 
-> **أين يعيش السيرفر؟** تطبيق Phoenix داخل `ml_backend` نفسه (منفذ 4001 من `config/config.exs`):
+> **أين يعيش السيرفر؟** تطبيق Phoenix داخل `ml_backend` نفسه (منفذ 4005 من `config/config.exs`):
 > `lib/ml_backend_web/user_socket.ex` (توجيه القناة)، `lib/ml_backend_web/channels/ar_makeup_channel.ex`
 > (`join "ar_makeup:lobby"`، `handle_in "frame"`)، و`lib/ml_backend/ar_makeup.ex` (إدارة عامل Python).
 > التشغيل من `ml_backend`: `mix phx.server` (يحتاج Postgres على 5432).
@@ -18,7 +18,7 @@
    ملف مؤقت → base64 (react-native-fs)
         │  channel.push('frame', {data})
         ▼
- [شبكة Wi-Fi]  ws://<PC-IP>:4001/ws/websocket   (Phoenix Socket)
+ [شبكة Wi-Fi]  ws://<PC-IP>:4005/ws/websocket   (Phoenix Socket)
         │  channel: ar_makeup:lobby
         ▼
  [سيرفر Phoenix على الحاسب]
@@ -38,7 +38,7 @@
 ```mermaid
 flowchart LR
   A[Front camera<br/>capturePhoto 600ms] --> B[base64 JPEG]
-  B --> C[Phoenix Socket<br/>ws://IP:4001/ws/websocket]
+  B --> C[Phoenix Socket<br/>ws://IP:4005/ws/websocket]
   C --> D[channel ar_makeup:lobby]
   D --> E[ar_makeup.py stdin<br/>4B len + JPEG]
   E --> F[MediaPipe FaceLandmarker]
@@ -53,7 +53,7 @@ flowchart LR
 
 | # | المرحلة | كيف نتحقق | النتيجة السليمة | علامة الفشل |
 |---|---------|-----------|------------------|-------------|
-| C0 | السيرفر يعمل | من الحاسب: `Test-NetConnection 192.168.1.106 -Port 4001` أو فتح الصفحة/اللوج | المنفذ مفتوح | Connection refused → شغّل سيرفر Phoenix |
+| C0 | السيرفر يعمل | من الحاسب: `Test-NetConnection 192.168.1.106 -Port 4005` أو فتح الصفحة/اللوج | المنفذ مفتوح | Connection refused → شغّل سيرفر Phoenix |
 | C1 | نفس الشبكة والصلاحية | الهاتف على نفس Wi-Fi؛ شاشة AR Stream تطلب صلاحية الكاميرا تلقائياً | معاينة الكاميرا الأمامية ظاهرة | شاشة سوداء / "Camera access required" / "No front camera" |
 | C2 | اتصال Socket | اضغط **Test AR Server**؛ راقب النقطة الملوّنة والأدوات | النقطة صفراء (connecting) ثم خضراء (connected) | حمراء (error) أو رمادية (disconnected) — تحقق من عنوان `ws://...` |
 | C3 | انضمام القناة (join) | السجل يعرض `ok` وليس `timeout` أو `join timeout` | join ok | "join timeout" → السيرفر لا يعرّف `ar_makeup:lobby` |
@@ -65,7 +65,7 @@ flowchart LR
 
 ## 3) اختبار سريع على الهاتف (الترتيب العملي)
 
-1. شغّل سيرفر AR على الحاسب (منفذ 4001).
+1. شغّل سيرفر AR على الحاسب (منفذ 4005).
 2. تأكد أن الهاتف والشبكة نفسها.
 3. افتح شاشة **AR Stream Test** في التطبيق.
 4. اسمح بالكاميرا.
@@ -100,3 +100,13 @@ flowchart LR
 - التراكب يُعرض بـ`resizeMode="contain"` فوق معاينة 4:3، فقد لا ينطبق الإطار المعالج بكسل-بكسل على المعاينة.
 - لا مصادقة على القناة ولا تشفير خارج Wi-Fi المحلي.
 - معالجة الوجه تتم على السيرفر (الحاسب) وليس على الهاتف في هذا المسار.
+
+## 7) سجل إصلاحات موثقة
+
+- **2026-12-13** — كان `MlBackend.ARMakeup.handle_info/2` يحمل الشرط `when is_pid(caller)` بينما
+  `caller` هو `{pid, ref}` من `GenServer.call`؛ فكان الـGenServer ينهار عند أول إطار معالج ويظهر
+  `phx_error` في التطبيق بدون أي مكياج. أُصلح الشرط إلى `when not is_nil(caller)`، وتحقّق الاختبار
+  الكامل (join → frame → استقبال الإطار المعالج) على المنفذ 4005 بنجاح.
+- نُقل منفذ Phoenix من 4001 إلى 4005 (`ml_backend/config/config.exs`) وعنوان التطبيق
+  الافتراضي في `src/screens/ARStreamScreen.tsx`؛ ومنفذ API الثانوي صار قابلاً للتجاوز عبر
+  `ML_API_PORT` (الافتراضي 4000) من `lib/ml_backend/application.ex`.

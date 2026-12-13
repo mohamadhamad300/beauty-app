@@ -36,7 +36,7 @@ export default function ARStreamScreen() {
   const [serverStatus, setServerStatus] = useState<ServerStatus>('idle');
   const [processedImage, setProcessedImage] = useState<string | null>(null);
   const [camError, setCamError] = useState<string | null>(null);
-  const [serverAddress, setServerAddress] = useState('ws://192.168.1.106:4001');
+  const [serverAddress, setServerAddress] = useState('ws://192.168.1.106:4005');
   const streamRef = useRef(false);
   const frameSent = useRef(0);
   const frameRcvd = useRef(0);
