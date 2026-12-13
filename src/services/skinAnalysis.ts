@@ -2,7 +2,6 @@ import type { ScanResult, SkinConcern, AcneDetection, SkinType } from '../types'
 import { analyzeAcne } from './acneDetection';
 import { calculateSeverity, classifySkinType, generateSkinToneHex } from './severityRating';
 import { analyzeSkinPixels, type SkinLabMetrics } from './skinLab';
-import { detectAcneLesions } from './yoloAcne';
 
 const CONCERN_TYPES = ['dryness', 'oiliness', 'redness', 'wrinkles', 'dark_spots'] as const;
 
@@ -177,35 +176,10 @@ function generateRecommendations(acneTypes: string[], concerns: SkinConcern[], s
 }
 
 export async function runSkinAnalysis(imageUri?: string, imageBase64?: string): Promise<ScanResult> {
-  const cloudDetections = await analyzeAcne({ imageUri, imageBase64 });
+  const acneDetections = await analyzeAcne({ imageUri, imageBase64 });
   // On-device pixel measurements (only when a real photo was captured;
   // the no-camera demo path keeps the previous simulated behaviour).
   const lab = imageUri ? await analyzeSkinPixels(imageUri) : null;
-  // On-device YOLO lesion localization: real boxes + real total count.
-  // The detector is single-class, so type distribution still comes from
-  // the cloud analysis above (scaled to the real total), positions are real.
-  const lesionBoxes = imageUri ? await detectAcneLesions(imageUri) : [];
-  let acneDetections = cloudDetections;
-  if (lesionBoxes.length > 0) {
-    if (cloudDetections.length > 0) {
-      const totalCloud = cloudDetections.reduce((s, d) => s + d.count, 0) || 1;
-      let assigned = 0;
-      acneDetections = cloudDetections.map((d, idx) => {
-        const count =
-          idx === cloudDetections.length - 1
-            ? lesionBoxes.length - assigned
-            : Math.round((d.count / totalCloud) * lesionBoxes.length);
-        assigned += count;
-        return { ...d, count };
-      });
-    } else {
-      const avgConf =
-        lesionBoxes.reduce((s, b) => s + b.confidence, 0) / lesionBoxes.length;
-      acneDetections = [
-        { type: 'papules', confidence: Math.round(avgConf * 100) / 100, count: lesionBoxes.length },
-      ];
-    }
-  }
   const concerns = lab ? concernsFromLab(lab) : generateConcerns(acneDetections.length);
   const totalAcneCount = acneDetections.reduce((s, d) => s + d.count, 0);
   const skinHealth = lab
@@ -245,6 +219,5 @@ export async function runSkinAnalysis(imageUri?: string, imageBase64?: string): 
     skinToneHex,
     labMetrics: lab,
     qualityWarning: lab?.qualityWarning ?? null,
-    lesionBoxes: lesionBoxes.length ? lesionBoxes : undefined,
   };
 }

@@ -179,26 +179,16 @@ export default function SkinAnalysisScreen() {
     const blackSpots = result.acneDetections.filter(a => getMarkerColor(a.type) === 'black').reduce((s, d) => s + d.count, 0);
     const yellowSpots = result.acneDetections.filter(a => getMarkerColor(a.type) === 'yellow').reduce((s, d) => s + d.count, 0);
 
-    const heroW = SCREEN_WIDTH - 24;
-    const heroH = heroW * 0.85;
-    const acneMarkers = result.lesionBoxes?.length
-      ? result.lesionBoxes.slice(0, 12).map((b) => ({
-          type: (b.confidence >= 0.6 ? 'red' : 'yellow') as 'red' | 'yellow',
-          acneaType: 'lesion',
-          confidence: b.confidence,
-          x: b.x * heroW,
-          y: b.y * heroH,
-        }))
-      : result.acneDetections.flatMap((a, i) => {
-          const color = getMarkerColor(a.type);
-          return Array.from({ length: Math.min(a.count, 4) }, (_, j) => ({
-            type: color,
-            acneaType: a.type,
-            confidence: a.confidence,
-            x: 40 + (i * 35) + (j * 22) + Math.random() * 120,
-            y: 40 + (i * 28) + (j * 18) + Math.random() * 160,
-          }));
-        });
+    const acneMarkers = result.acneDetections.flatMap((a, i) => {
+      const color = getMarkerColor(a.type);
+      return Array.from({ length: Math.min(a.count, 4) }, (_, j) => ({
+        type: color,
+        acneaType: a.type,
+        confidence: a.confidence,
+        x: 40 + (i * 35) + (j * 22) + Math.random() * 120,
+        y: 40 + (i * 28) + (j * 18) + Math.random() * 160,
+      }));
+    });
 
     return (
       <View style={{ flex: 1, backgroundColor: colors.background }}>
