@@ -145,6 +145,8 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    // ARCore Depth API (optional at runtime; used when device supports depth)
+    implementation("com.google.ar:core:1.45.0")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

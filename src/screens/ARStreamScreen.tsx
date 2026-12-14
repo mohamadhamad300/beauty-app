@@ -16,6 +16,7 @@ import {
 } from '../services/arDetectServer';
 import { fuseFaces, LandmarkSmoother } from '../services/landmarkFusion';
 import { detectAcneLesions } from '../services/yoloAcne';
+import { getDepthAvailability } from '../services/depthApi';
 import type { LesionBox } from '../types';
 import MakeupOverlay from '../components/MakeupOverlay';
 import FaceMeshOverlay from '../components/FaceMeshOverlay';
@@ -135,9 +136,19 @@ export default function ARStreamScreen() {
   const [serverNote, setServerNote] = useState('');
   const [acneCount, setAcneCount] = useState<number | null>(null);
   const [acneNote, setAcneNote] = useState('');
+  const [depthNote, setDepthNote] = useState('Depth: landmark-z');
 
   useEffect(() => {
     loadArServerUrl().then(setServerUrl).catch(() => {});
+    getDepthAvailability()
+      .then((d) => {
+        const label =
+          d.provider === 'arcore-depth' ? 'Depth API: ARCore depth' :
+          d.provider === 'arcore-raw-depth' ? 'Depth API: ARCore raw depth' :
+          'Depth: landmark-z (fallback)';
+        setDepthNote(label);
+      })
+      .catch(() => setDepthNote('Depth: landmark-z (fallback)'));
   }, []);
 
   const captureOne = useCallback(async () => {
@@ -363,6 +374,7 @@ export default function ARStreamScreen() {
         </View>
         {serverNote ? <Text style={s.serverNote}>{serverNote}</Text> : null}
         {acneNote ? <Text style={s.acneNote}>{acneNote}</Text> : null}
+        <Text style={s.depthNote}>{depthNote}</Text>
         <View style={s.regionsRow}>
           {REGION_OPTIONS.map((r) => (
             <Pressable
@@ -447,6 +459,7 @@ const s = StyleSheet.create({
   },
   serverNote: { color: '#FF9800', fontSize: 12, textAlign: 'center', alignSelf: 'stretch' },
   acneNote: { color: '#80CBC4', fontSize: 12, textAlign: 'center', alignSelf: 'stretch' },
+  depthNote: { color: '#90CAF9', fontSize: 11, textAlign: 'center', alignSelf: 'stretch' },
   regionsRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 },
   chip: {
     paddingVertical: 8, paddingHorizontal: 14, borderRadius: 20,
