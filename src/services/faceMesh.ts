@@ -40,11 +40,21 @@ async function getModel(): Promise<TfliteModel> {
   if (!modelPromise) {
     modelPromise = (async () => {
       if (!(await RNFS.exists(MODEL_DEST))) {
-        const base64 = await RNFS.readFileAssets(MODEL_ASSET, 'base64');
+        let base64: string;
+        try {
+          base64 = await RNFS.readFileAssets(MODEL_ASSET, 'base64');
+        } catch {
+          throw new Error(
+            'face_landmark.tflite غير موجود في هذه النسخة من التطبيق — ثبّت أحدث APK من صفحة التطوير (تحديث JS وحده لا يكفي)',
+          );
+        }
         await RNFS.writeFile(MODEL_DEST, base64, 'base64');
       }
       return loadTensorflowModel({ url: `file://${MODEL_DEST}` }, []);
-    })();
+    })().catch((e) => {
+      modelPromise = null; // allow a retry instead of caching the failure
+      throw e;
+    });
   }
   return modelPromise;
 }
