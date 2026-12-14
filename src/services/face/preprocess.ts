@@ -9,6 +9,8 @@ export interface RawImage {
   width: number;
   height: number;
   pixelFormat?: string;
+  /** Bytes per row in `data` (defaults to `width * 4`). */
+  bytesPerRow?: number;
 }
 
 export interface Roi {
@@ -38,6 +40,7 @@ export function buildInput(raw: RawImage, roi: Roi): Float32Array {
   const x1 = roi.cx * raw.width - sidePx / 2;
   const y1 = roi.cy * raw.height - sidePx / 2;
   const { r: ro, g: go, b: bo } = channelOffsets(String(raw.pixelFormat || '').toLowerCase());
+  const rowBytes = raw.bytesPerRow ?? raw.width * 4;
   const out = new Float32Array(INPUT * INPUT * 3);
   const step = sidePx / INPUT;
   for (let oy = 0; oy < INPUT; oy++) {
@@ -52,9 +55,9 @@ export function buildInput(raw: RawImage, roi: Roi): Float32Array {
       const iy = Math.floor(sy);
       const fx = sx - ix;
       const fy = sy - iy;
-      const i00 = (iy * raw.width + ix) * 4;
+      const i00 = iy * rowBytes + ix * 4;
       const i10 = i00 + 4;
-      const i01 = i00 + raw.width * 4;
+      const i01 = i00 + rowBytes;
       const i11 = i01 + 4;
       for (let c = 0; c < 3; c++) {
         const off = c === 0 ? ro : c === 1 ? go : bo;

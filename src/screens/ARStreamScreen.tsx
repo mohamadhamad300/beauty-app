@@ -4,9 +4,11 @@ import {
 } from 'react-native';
 import {
   Camera, useCameraDevice, useCameraPermission, usePhotoOutput, CommonResolutions,
+  type Photo,
 } from 'react-native-vision-camera';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { loadImage } from 'react-native-nitro-image';
+import { loadImage, type Image as NitroImage } from 'react-native-nitro-image';
+import RNFS from 'react-native-fs';
 import { colors } from '../constants/theme';
 import { detectFace, resetFaceTracking, type FaceLandmarks } from '../services/faceMesh';
 import MakeupOverlay from '../components/MakeupOverlay';
@@ -33,6 +35,48 @@ interface CapturedFrame {
 }
 
 /**
+ * Clockwise degrees needed to make the raw pixels upright for each
+ * VisionCamera orientation. `right` means the pixel data is rotated +90°
+ * relative to the desired orientation, so it needs a 270° correction.
+ */
+const ORIENTATION_DEGREES: Record<string, number> = {
+  right: 270,
+  left: 90,
+  down: 180,
+  up: 0,
+};
+
+/**
+ * Returns an upright image for a captured photo.
+ *
+ * `photo.toImageAsync()` applies EXIF orientation and mirroring natively
+ * (physical pixel rotation), so the raw buffer we read later is upright.
+ * Reading the saved JPEG directly is NOT safe: nitro-image decodes it
+ * without applying EXIF, which leaves portrait selfies rotated 90° and
+ * makes the face-landmark model fail. The manual path is only a fallback.
+ */
+async function photoToUprightImage(photo: Photo): Promise<NitroImage> {
+  try {
+    return await photo.toImageAsync();
+  } catch {
+    const path = await photo.saveToTemporaryFileAsync();
+    const decoded = await loadImage({ filePath: path });
+    let out = decoded;
+    const deg = ORIENTATION_DEGREES[String(photo.orientation)] ?? 0;
+    if (deg) {
+      out = decoded.rotate(deg);
+      decoded.dispose();
+    }
+    if (photo.isMirrored) {
+      const mirrored = out.mirrorHorizontally();
+      out.dispose();
+      out = mirrored;
+    }
+    return out;
+  }
+}
+
+/**
  * AR running fully on the phone: the front camera captures a photo every
  * 600ms, face landmarks are detected on-device (TFLite via fast-tflite) and
  * the makeup overlay is drawn with Skia. Nothing is sent to a server.
@@ -51,7 +95,7 @@ export default function ARStreamScreen() {
 
   const device = useCameraDevice('front');
   const photoOutput = usePhotoOutput({
-    targetResolution: CommonResolutions.FHD_4_3,
+    targetResolution: CommonResolutions.HD_4_3,
     qualityPrioritization: 'speed',
     quality: 0.3,
   });
@@ -68,38 +112,50 @@ export default function ARStreamScreen() {
   });
   const runningRef = useRef(false);
   const busyRef = useRef(false);
+  const lastDisplayPathRef = useRef<string | null>(null);
 
   const captureOne = useCallback(async () => {
     if (!runningRef.current || busyRef.current) return;
     busyRef.current = true;
     try {
       const photo = await photoOutput.capturePhoto({ enableShutterSound: false }, {});
-      const photoPath = await photo.saveToTemporaryFileAsync();
-      photo.dispose();
-      const filePath = photoPath.replace(/^file:\/\//, '');
-      const loaded = await loadImage({ filePath });
-      const long = Math.max(loaded.width, loaded.height);
+      const orientation = String(photo.orientation);
+      let upright: NitroImage;
+      try {
+        upright = await photoToUprightImage(photo);
+      } finally {
+        photo.dispose();
+      }
+      const long = Math.max(upright.width, upright.height);
       const scale = long > PREVIEW_MAX ? PREVIEW_MAX / long : 1;
       const img = scale < 1
-        ? loaded.resize(Math.round(loaded.width * scale), Math.round(loaded.height * scale))
-        : loaded;
+        ? upright.resize(Math.round(upright.width * scale), Math.round(upright.height * scale))
+        : upright;
+      if (img !== upright) upright.dispose();
       const raw = await img.toRawPixelDataAsync();
+      const rowBytes = raw.buffer.byteLength / raw.height;
       const t0 = Date.now();
       const outcome = await detectFace({
         data: new Uint8Array(raw.buffer),
         width: raw.width,
         height: raw.height,
         pixelFormat: String(raw.pixelFormat),
+        bytesPerRow: Number.isInteger(rowBytes) && rowBytes >= raw.width * 4 ? rowBytes : undefined,
       });
       const dt = Date.now() - t0;
+      const displayPath = await img.saveToTemporaryFileAsync('jpg', 65);
+      img.dispose();
       setFace(outcome.face);
       setPerf(`${dt} ms · ${outcome.face ? 'وجه مكتشف' : 'لا وجه'}`);
       setDebug(
         `presence ${outcome.bestPresence === -Infinity ? 'n/a' : outcome.bestPresence.toFixed(1)}` +
         ` · runs ${outcome.runs} · side ${outcome.bestSide ? outcome.bestSide.toFixed(2) : '-'}` +
-        ` · ${raw.width}x${raw.height} ${String(raw.pixelFormat)}`,
+        ` · ${raw.width}x${raw.height} ${String(raw.pixelFormat)} · ${orientation}`,
       );
-      setCaptured({ uri: photoPath, width: raw.width, height: raw.height });
+      setCaptured({ uri: `file://${displayPath}`, width: raw.width, height: raw.height });
+      const prevDisplay = lastDisplayPathRef.current;
+      lastDisplayPathRef.current = displayPath;
+      if (prevDisplay) RNFS.unlink(prevDisplay).catch(() => {});
       setFrames((f) => f + 1);
       setCamError(null);
     } catch (e: any) {
