@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import {
-  View, Text, StyleSheet, Pressable, Image, Dimensions, ScrollView,
+  View, Text, StyleSheet, Pressable, Image, Dimensions, ScrollView, TextInput,
 } from 'react-native';
 import {
   Camera, useCameraDevice, useCameraPermission, usePhotoOutput, CommonResolutions,
@@ -10,7 +10,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { loadImage, type Image as NitroImage } from 'react-native-nitro-image';
 import RNFS from 'react-native-fs';
 import { colors } from '../constants/theme';
-import { detectFace, resetFaceTracking, type FaceLandmarks } from '../services/faceMesh';
+import { detectFace, resetFaceTracking, type FaceLandmarks, type FaceDetectOutcome } from '../services/faceMesh';
+import {
+  detectFaceViaServer, loadArServerUrl, saveArServerUrl, DEFAULT_AR_SERVER_URL,
+} from '../services/arDetectServer';
 import MakeupOverlay from '../components/MakeupOverlay';
 import type { RegionKey } from '../services/face/landmarks';
 
@@ -113,6 +116,12 @@ export default function ARStreamScreen() {
   const runningRef = useRef(false);
   const busyRef = useRef(false);
   const lastDisplayPathRef = useRef<string | null>(null);
+  const [serverUrl, setServerUrl] = useState(DEFAULT_AR_SERVER_URL);
+  const [serverNote, setServerNote] = useState('');
+
+  useEffect(() => {
+    loadArServerUrl().then(setServerUrl).catch(() => {});
+  }, []);
 
   const captureOne = useCallback(async () => {
     if (!runningRef.current || busyRef.current) return;
@@ -134,24 +143,62 @@ export default function ARStreamScreen() {
       if (img !== upright) upright.dispose();
       const raw = await img.toRawPixelDataAsync();
       const rowBytes = raw.buffer.byteLength / raw.height;
-      const t0 = Date.now();
-      const outcome = await detectFace({
-        data: new Uint8Array(raw.buffer),
-        width: raw.width,
-        height: raw.height,
-        pixelFormat: String(raw.pixelFormat),
-        bytesPerRow: Number.isInteger(rowBytes) && rowBytes >= raw.width * 4 ? rowBytes : undefined,
-      });
-      const dt = Date.now() - t0;
       const displayPath = await img.saveToTemporaryFileAsync('jpg', 65);
       img.dispose();
+
+      let outcome: FaceDetectOutcome | null = null;
+      let mode: 'server' | 'device' = 'device';
+      let deviceMs = 0;
+      let serverMs = 0;
+      let note = '';
+
+      const url = serverUrl.trim();
+      if (url) {
+        try {
+          const srv = await detectFaceViaServer(displayPath, url);
+          serverMs = srv.ms;
+          if (srv.face) {
+            outcome = {
+              face: srv.face,
+              bestPresence: srv.bestPresence,
+              bestSide: 0,
+              runs: srv.runs,
+            };
+            mode = 'server';
+          } else {
+            note = `السيرفر لم يجد وجهاً (presence ${srv.bestPresence.toFixed(1)}) — تجربة الهاتف`;
+          }
+        } catch (e: any) {
+          note = `السيرفر غير متاح (${e?.message || e}) — تجربة الهاتف`;
+        }
+      }
+
+      if (!outcome) {
+        const t0 = Date.now();
+        outcome = await detectFace({
+          data: new Uint8Array(raw.buffer),
+          width: raw.width,
+          height: raw.height,
+          pixelFormat: String(raw.pixelFormat),
+          bytesPerRow: Number.isInteger(rowBytes) && rowBytes >= raw.width * 4 ? rowBytes : undefined,
+        });
+        deviceMs = Date.now() - t0;
+        mode = 'device';
+      }
+
       setFace(outcome.face);
-      setPerf(`${dt} ms · ${outcome.face ? 'وجه مكتشف' : 'لا وجه'}`);
+      setPerf(
+        mode === 'server'
+          ? `سيرفر ${serverMs} ms · ${outcome.face ? 'وجه مكتشف' : 'لا وجه'}`
+          : `${deviceMs} ms · ${outcome.face ? 'وجه مكتشف' : 'لا وجه'}`,
+      );
       setDebug(
-        `presence ${outcome.bestPresence === -Infinity ? 'n/a' : outcome.bestPresence.toFixed(1)}` +
-        ` · runs ${outcome.runs} · side ${outcome.bestSide ? outcome.bestSide.toFixed(2) : '-'}` +
+        `${mode} · presence ${outcome.bestPresence === -Infinity ? 'n/a' : outcome.bestPresence.toFixed(1)}` +
+        ` · runs ${outcome.runs}` +
+        (mode === 'device' && outcome.bestSide ? ` · side ${outcome.bestSide.toFixed(2)}` : '') +
         ` · ${raw.width}x${raw.height} ${String(raw.pixelFormat)} · ${orientation}`,
       );
+      setServerNote(note);
       setCaptured({ uri: `file://${displayPath}`, width: raw.width, height: raw.height });
       const prevDisplay = lastDisplayPathRef.current;
       lastDisplayPathRef.current = displayPath;
@@ -163,7 +210,7 @@ export default function ARStreamScreen() {
     } finally {
       busyRef.current = false;
     }
-  }, [photoOutput]);
+  }, [photoOutput, serverUrl]);
 
   const loop = useCallback(async () => {
     if (!runningRef.current) return;
@@ -214,8 +261,8 @@ export default function ARStreamScreen() {
   return (
     <View style={[s.container, { paddingTop: insets.top }]}>
       <View style={s.header}>
-        <Text style={s.title}>AR على الجهاز</Text>
-        <Text style={s.subtitle}>بدون سيرفر · MediaPipe + Skia</Text>
+        <Text style={s.title}>AR عبر السيرفر (POST)</Text>
+        <Text style={s.subtitle}>إرسال الإطار للسيرفر · MediaPipe + Skia</Text>
       </View>
 
       <View style={s.camWrap}>
@@ -229,6 +276,22 @@ export default function ARStreamScreen() {
       </View>
 
       <ScrollView contentContainerStyle={s.scroll}>
+        <View style={s.serverRow}>
+          <Text style={s.serverLabel}>سيرفر الكشف (POST)</Text>
+          <TextInput
+            style={s.serverInput}
+            value={serverUrl}
+            onChangeText={setServerUrl}
+            onEndEditing={() => { saveArServerUrl(serverUrl).catch(() => {}); }}
+            onBlur={() => { saveArServerUrl(serverUrl).catch(() => {}); }}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            placeholder={DEFAULT_AR_SERVER_URL}
+            placeholderTextColor="#666"
+          />
+        </View>
+        {serverNote ? <Text style={s.serverNote}>{serverNote}</Text> : null}
         <View style={s.regionsRow}>
           {REGION_OPTIONS.map((r) => (
             <Pressable
@@ -291,6 +354,14 @@ const s = StyleSheet.create({
   subtitle: { color: '#888', fontSize: 12, marginTop: 2 },
   camWrap: { width: SCREEN_W, height: CAM_H * 0.55, overflow: 'hidden' },
   scroll: { padding: 12, paddingBottom: 32, gap: 12, alignItems: 'center' },
+  serverRow: { alignSelf: 'stretch' },
+  serverLabel: { color: '#999', fontSize: 12, marginBottom: 4, textAlign: 'right' },
+  serverInput: {
+    backgroundColor: '#222', borderWidth: 1, borderColor: '#444', borderRadius: 8,
+    color: '#fff', paddingHorizontal: 10, paddingVertical: 8, fontSize: 13,
+    textAlign: 'left', writingDirection: 'ltr',
+  },
+  serverNote: { color: '#FF9800', fontSize: 12, textAlign: 'center', alignSelf: 'stretch' },
   regionsRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 },
   chip: {
     paddingVertical: 8, paddingHorizontal: 14, borderRadius: 20,

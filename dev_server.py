@@ -4,6 +4,7 @@ import socket
 import os
 import sys
 import json
+import base64
 import threading
 import subprocess
 import time
@@ -85,6 +86,32 @@ def git_recent_log(n=3):
     except Exception:
         return []
 
+def ar_connections():
+    """MediaPipe face-mesh edge lists as JSON-friendly dict for the /ar page."""
+    path = os.path.join(
+        BASE_DIR, "ml_backend", "ml_venv", "Lib", "site-packages",
+        "mediapipe", "python", "solutions", "face_mesh_connections.py",
+    )
+    try:
+        class _Set(list):
+            def union(self, *others):
+                out = _Set(self)
+                for other in others:
+                    out.extend(other)
+                return out
+
+        ns = {"frozenset": _Set}
+        with open(path, encoding="utf-8") as f:
+            exec(compile(f.read(), path, "exec"), ns)
+        keys = [
+            "FACEMESH_TESSELATION", "FACEMESH_FACE_OVAL", "FACEMESH_LIPS",
+            "FACEMESH_LEFT_EYE", "FACEMESH_RIGHT_EYE",
+            "FACEMESH_LEFT_EYEBROW", "FACEMESH_RIGHT_EYEBROW",
+        ]
+        return {k: [list(p) for p in ns.get(k, [])] for k in keys}
+    except Exception:
+        return {}
+
 class DevHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -93,6 +120,15 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/":
             self.send_html(self.dashboard_html())
+        elif path == "/ar":
+            self.send_html(self.ar_page_html())
+        elif path == "/api/ar/sample":
+            sample = os.path.join(BASE_DIR, "local-artifacts", "face.jpg")
+            if os.path.exists(sample):
+                with open(sample, "rb") as f:
+                    self.send_json({"ok": True, "image": base64.b64encode(f.read()).decode()})
+            else:
+                self.send_json({"ok": False, "error": "sample image not found"})
         elif path == "/api/status":
             self.send_json({
                 "metro": metro_process is not None and metro_process.poll() is None,
@@ -144,7 +180,9 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
         except:
             data = {}
 
-        if path == "/api/metro/start":
+        if path == "/api/ar/detect":
+            self._ar_detect(data)
+        elif path == "/api/metro/start":
             threading.Thread(target=self._start_metro, daemon=True).start()
             self.send_json({"status": "starting"})
         elif path == "/api/metro/stop":
@@ -164,6 +202,34 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
             self.send_json({"status": "pushing"})
         else:
             self.send_error(404)
+
+    def _ar_detect(self, data):
+        try:
+            img_b64 = data.get("image") or ""
+            if img_b64.startswith("data:"):
+                img_b64 = img_b64.split(",", 1)[-1]
+            raw = base64.b64decode(img_b64)
+            if not raw:
+                self.send_json({"ok": False, "error": "empty image"})
+                return
+            t0 = time.time()
+            import ar_detect
+            result = ar_detect.detect_jpeg(raw)
+            result["ok"] = True
+            result["ms"] = int((time.time() - t0) * 1000)
+            log(f"AR detect: face={result['face']} presence={result['presence']} runs={result['runs']} {result['ms']}ms")
+            self.send_json(result)
+        except Exception as e:
+            log(f"AR detect error: {e}")
+            self.send_json({"ok": False, "error": str(e)})
+
+    def ar_page_html(self):
+        try:
+            with open(os.path.join(BASE_DIR, "ar_page.html"), encoding="utf-8") as f:
+                page = f.read()
+        except Exception as e:
+            return f"<html><body>ar_page.html missing: {e}</body></html>"
+        return page.replace("/*__CONNS__*/{}", json.dumps(ar_connections()))
 
     def _start_metro(self):
         global metro_process
@@ -337,6 +403,7 @@ h1{{font-size:20px;margin-bottom:4px;color:#fff}}
 <button class="btn btn-blue" onclick="buildApp('debug')">Build Debug (local)</button>
 <button class="btn btn-gray" id="dl-release" onclick="downloadApk('release')">Download Release APK</button>
 <button class="btn btn-gray" id="dl-debug" onclick="downloadApk('debug')">Download Debug APK</button>
+<a class="btn btn-blue" href="/ar" target="_blank" rel="noopener">Face Mesh Preview</a>
 <a class="btn btn-gray" href="https://github.com/mohamadhamad300/beauty-app/actions" target="_blank" rel="noopener">GitHub Actions</a>
 <a class="btn btn-green" id="dl-ota" style="display:none" href="https://github.com/mohamadhamad300/beauty-app/releases/download/ota-latest/update.zip">Download OTA Update (zip)</a>
 <button class="btn btn-red" onclick="pushGitHub()">Push to GitHub</button>

@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>معاينة شبكة الوجه — Glow</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#111;color:#eee;padding:16px;max-width:1000px;margin:auto}
+h1{font-size:20px;margin-bottom:6px;color:#fff}
+.sub{color:#888;font-size:13px;margin-bottom:14px;line-height:1.7}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+input[type=file]{color:#ccc;font-size:14px}
+button{padding:10px 18px;border-radius:8px;border:none;font-size:14px;font-weight:600;cursor:pointer;background:#2196F3;color:#fff}
+button:hover{opacity:.85}
+a{color:#64B5F6;font-size:13px}
+.stats{background:#1e1e1e;border-radius:10px;padding:12px;font-size:14px;margin-bottom:12px;color:#bbb;line-height:1.7}
+.stats.ok{color:#4CAF50}
+.stats.err{color:#F44336}
+.canvasWrap{background:#0a0a0a;border-radius:12px;padding:8px;text-align:center}
+canvas{max-width:100%;height:auto;border-radius:8px;display:none}
+.legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:10px;font-size:12px;color:#999;justify-content:center}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-left:5px;vertical-align:middle}
+</style>
+</head>
+<body>
+<h1>معاينة شبكة الوجه (468 نقطة)</h1>
+<p class="sub">
+هذه هي طريقة رؤية الكمبيوتر للوجه: يقرأ الصورة كأرقام بكسل ← النموذج يحدد 468 نقطة إحداثيات (x,y) ←
+الخطوط تصل النقاط ببعضها فتتكوّن شبكة الوجه (العينان، الحاجبان، الأنف، الشفاه، حدود الوجه).
+ارفع صورة وجه من الكمبيوتر أو الهاتف، أو جرّب صورة العينة.
+</p>
+<div class="controls">
+  <input type="file" id="file" accept="image/*" capture="user">
+  <button id="sample">جرّب صورة العينة</button>
+  <a href="/">← لوحة التطوير</a>
+</div>
+<div id="stats" class="stats">بانتظار صورة...</div>
+<div class="canvasWrap">
+  <canvas id="cv"></canvas>
+  <div class="legend">
+    <span><i style="background:#00ff96"></i>شبكة الوجه (Tessellation)</span>
+    <span><i style="background:#ffffff"></i>حدود الوجه</span>
+    <span><i style="background:#ff285a"></i>الشفاه</span>
+    <span><i style="background:#aa5aff"></i>العيون</span>
+    <span><i style="background:#5abeff"></i>الحواجب</span>
+  </div>
+</div>
+<script>
+const CONNS = /*__CONNS__*/{};
+const fileInput = document.getElementById('file');
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const stats = document.getElementById('stats');
+
+function loadImageFromDataURL(url) {
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => res(im);
+    im.onerror = () => rej(new Error('image decode failed'));
+    im.src = url;
+  });
+}
+
+fileInput.addEventListener('change', async () => {
+  const f = fileInput.files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const url = reader.result;
+      const im = await loadImageFromDataURL(url);
+      await detect(im, url);
+    } catch (e) {
+      stats.className = 'stats err';
+      stats.textContent = 'خطأ في قراءة الصورة: ' + e.message;
+    }
+  };
+  reader.readAsDataURL(f);
+});
+
+async function loadSample() {
+  stats.className = 'stats';
+  stats.textContent = 'جاري تحميل صورة العينة...';
+  try {
+    const r = await fetch('/api/ar/sample');
+    const d = await r.json();
+    if (!d.ok) { stats.className = 'stats err'; stats.textContent = d.error || 'sample unavailable'; return; }
+    const url = 'data:image/jpeg;base64,' + d.image;
+    const im = await loadImageFromDataURL(url);
+    await detect(im, url);
+  } catch (e) {
+    stats.className = 'stats err';
+    stats.textContent = 'تعذر تحميل العينة: ' + e.message;
+  }
+}
+
+document.getElementById('sample').addEventListener('click', loadSample);
+
+// Show the landmark drawing immediately when the page opens.
+window.addEventListener('load', () => { loadSample(); });
+
+async function detect(im, dataUrl) {
+  cv.width = im.naturalWidth;
+  cv.height = im.naturalHeight;
+  cv.style.display = 'block';
+  ctx.drawImage(im, 0, 0);
+  stats.className = 'stats';
+  stats.textContent = 'جاري الكشف على الكمبيوتر...';
+  const t0 = performance.now();
+  try {
+    const r = await fetch('/api/ar/detect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: dataUrl }),
+    });
+    const d = await r.json();
+    const ms = Math.round(performance.now() - t0);
+    if (!d.ok) {
+      stats.className = 'stats err';
+      stats.textContent = 'خطأ: ' + (d.error || 'unknown');
+      return;
+    }
+    if (!d.face) {
+      stats.className = 'stats err';
+      stats.textContent = 'لا وجه في الصورة · presence ' + d.presence + ' · runs ' + d.runs + ' · ' + ms + ' ms';
+      return;
+    }
+    draw(im, d);
+    stats.className = 'stats ok';
+    stats.textContent = 'وجه ✓ · presence ' + d.presence + ' · runs ' + d.runs + ' · ' +
+      ms + ' ms (السيرفر ' + d.ms + ' ms) · ' + d.size[0] + 'x' + d.size[1] + ' · 468 نقطة';
+  } catch (e) {
+    stats.className = 'stats err';
+    stats.textContent = 'فشل الاتصال بالسيرفر: ' + e.message;
+  }
+}
+
+function edges(lm, pairs, color, width) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  for (const pair of pairs) {
+    const a = pair[0], b = pair[1];
+    if (a < lm.length && b < lm.length) {
+      ctx.moveTo(lm[a][0], lm[a][1]);
+      ctx.lineTo(lm[b][0], lm[b][1]);
+    }
+  }
+  ctx.stroke();
+}
+
+function draw(im, d) {
+  const w = cv.width, h = cv.height;
+  ctx.drawImage(im, 0, 0, w, h);
+  const lm = d.landmarks.map(p => [p[0] * w, p[1] * h]);
+  const s = Math.min(w, h);
+
+  ctx.globalAlpha = 0.5;
+  edges(lm, CONNS.FACEMESH_TESSELATION || [], '#00ff96', Math.max(1, s / 600));
+  ctx.globalAlpha = 1;
+  edges(lm, CONNS.FACEMESH_FACE_OVAL || [], '#ffffff', Math.max(2, s / 260));
+  edges(lm, CONNS.FACEMESH_LIPS || [], '#ff285a', Math.max(2, s / 300));
+  edges(lm, CONNS.FACEMESH_LEFT_EYE || [], '#aa5aff', Math.max(2, s / 350));
+  edges(lm, CONNS.FACEMESH_RIGHT_EYE || [], '#aa5aff', Math.max(2, s / 350));
+  edges(lm, CONNS.FACEMESH_LEFT_EYEBROW || [], '#5abeff', Math.max(1.5, s / 400));
+  edges(lm, CONNS.FACEMESH_RIGHT_EYEBROW || [], '#5abeff', Math.max(1.5, s / 400));
+
+  const r = Math.max(1.5, s / 450);
+  for (const p of lm) {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#00e65a';
+    ctx.beginPath();
+    ctx.arc(p[0], p[1], r * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+</script>
+</body>
+</html>
