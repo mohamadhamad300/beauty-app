@@ -214,10 +214,18 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
                 return
             t0 = time.time()
             import ar_detect
-            result = ar_detect.detect_jpeg(raw)
+            mode = str(data.get("mode") or "all").lower()
+            if mode not in ("all", "t1", "t3"):
+                mode = "all"
+            result = ar_detect.detect_jpeg(raw, mode=mode)
             result["ok"] = True
             result["ms"] = int((time.time() - t0) * 1000)
-            log(f"AR detect: face={result['face']} presence={result['presence']} runs={result['runs']} {result['ms']}ms")
+            fusion = result.get("fusion") or {}
+            log(
+                f"AR detect[{mode}]: face={result['face']} presence={result['presence']} "
+                f"runs={result['runs']} fusion={fusion.get('method')} "
+                f"d={fusion.get('distance')} {result['ms']}ms"
+            )
             self.send_json(result)
         except Exception as e:
             log(f"AR detect error: {e}")
@@ -493,22 +501,23 @@ poll();
 </body></html>"""
 
     def send_html(self, html):
+        body = html.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(html)))
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(html.encode())
+        self.wfile.write(body)
 
     def send_json(self, data):
-        body = json.dumps(data)
+        body = json.dumps(data).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body.encode())
+        self.wfile.write(body)
 
     def send_error(self, code, msg=""):
         self.send_response(code)

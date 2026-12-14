@@ -1,15 +1,22 @@
 """
 Server-side face landmark detection for the AR makeup screen.
 
-The phone POSTs an upright JPEG (the same image it displays) and receives
-468 normalized landmarks. Uses the exact same MediaPipe face_landmark.tflite
-model and the same ROI search/refine strategy as the on-device TS pipeline,
-so overlays match when the phone draws them.
+Two independent detectors run on the same upright frame:
+
+  T1  face_landmark.tflite + coarse ROI search/refine (the original path)
+  T3  MediaPipe FaceMesh (mp.solutions.face_mesh, Python) on the server
+
+Their 468 normalized landmarks are fused: when both agree they are averaged,
+otherwise the more confident result wins. The phone also runs T2 (the same
+TFLite model on-device) and fuses that with this result, so three detectors
+contribute per frame.
 """
 
 import io
 import os
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -20,7 +27,8 @@ MODEL_PATH = os.path.join(BASE_DIR, "android", "app", "src", "main", "assets", "
 
 INPUT = 192
 NUM_LANDMARKS = 468
-PRESENCE_MIN = 3.0  # raw logit threshold
+PRESENCE_MIN = 3.0  # T1 raw logit threshold
+AGREE_DISTANCE = 0.04  # mean normalized distance for T1/T3 agreement
 
 # Standard MediaPipe FaceMesh face-oval ring (same list as landmarks.ts).
 FACE_OVAL = [
@@ -28,6 +36,10 @@ FACE_OVAL = [
     378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127,
     162, 21, 54, 103, 67, 109,
 ]
+
+_executor = ThreadPoolExecutor(max_workers=2)
+
+# ---------------------------------------------------------------- T1 model
 
 _lock = threading.Lock()
 _interp = None
@@ -150,14 +162,10 @@ def _next_roi(landmarks, w, h):
     return {"cx": float((x1 + x2) / 2.0), "cy": float((y1 + y2) / 2.0), "side": float(side)}
 
 
-def detect_jpeg(jpeg_bytes):
-    """Detect face landmarks in JPEG bytes. Returns a JSON-friendly dict."""
+def _detect_t1(rgb):
+    """T1: TFLite face_landmark + coarse ROI grid, then refine."""
     global _tracked
-    img = Image.open(io.BytesIO(jpeg_bytes))
-    img = ImageOps.exif_transpose(img).convert("RGB")
-    rgb = np.asarray(img, dtype=np.float32) / 255.0
     h, w = rgb.shape[:2]
-
     runs = 0
 
     def refine(start, start_presence, start_side):
@@ -174,9 +182,8 @@ def detect_jpeg(jpeg_bytes):
             "face": True,
             "presence": round(float(start_presence), 2),
             "runs": runs,
-            "size": [w, h],
             "side": round(float(start_side), 2),
-            "landmarks": [[round(float(x), 5), round(float(y), 5)] for x, y in current],
+            "landmarks": current,
         }
 
     # Fast path: try the previously tracked ROI first.
@@ -212,7 +219,6 @@ def detect_jpeg(jpeg_bytes):
             "face": False,
             "presence": round(float(best_presence), 2),
             "runs": runs,
-            "size": [w, h],
         }
 
     result = refine(best, best_presence, best_side)
@@ -220,9 +226,211 @@ def detect_jpeg(jpeg_bytes):
     return result
 
 
+# ------------------------------------------------------- T3 MediaPipe FaceMesh
+
+# MediaPipe 0.10.18 solutions break on protobuf>=5 in this venv (descriptor
+# .label) and also try to import tensorflow. We load a compat protobuf 4.25.3
+# from a side directory and block TF import so solutions.face_mesh works.
+_COMPAT_PB = os.path.join(BASE_DIR, "ml_backend", "_compat_pb425")
+
+_mp_lock = threading.Lock()
+_mp_mesh = None
+_mp_error = None
+
+
+def _load_mediapipe_face_mesh():
+    global _mp_mesh, _mp_error
+    if _mp_mesh is not None:
+        return _mp_mesh
+    if _mp_error is not None:
+        raise RuntimeError(_mp_error)
+    try:
+        import sys
+        import types
+
+        # Block tensorflow before mediapipe imports it (TF conflicts with the
+        # compat protobuf in this environment and is not needed for FaceMesh).
+        for mod in ("tensorflow", "tensorflow.python", "tensorflow.python.framework"):
+            if mod not in sys.modules:
+                sys.modules[mod] = types.ModuleType(mod)
+        if _COMPAT_PB not in sys.path and os.path.isdir(_COMPAT_PB):
+            sys.path.insert(0, _COMPAT_PB)
+
+        import mediapipe as mp
+
+        _mp_mesh = mp.solutions.face_mesh.FaceMesh(
+            static_image_mode=False,
+            max_num_faces=1,
+            refine_landmarks=False,
+            min_detection_confidence=0.5,
+            min_tracking_confidence=0.5,
+        )
+        return _mp_mesh
+    except Exception as exc:
+        _mp_error = str(exc)
+        raise
+
+
+def _detect_t3(rgb):
+    """T3: MediaPipe FaceMesh (mp.solutions.face_mesh) landmark detection.
+
+    This is a different detector/model pipeline from T1 (face_landmark.tflite
+    driven by our own ROI search). We return the same 468 normalized points.
+    """
+    rgb_uint8, _rgb_float = rgb
+    mesh = _load_mediapipe_face_mesh()
+    with _mp_lock:
+        result = mesh.process(rgb_uint8)
+    if not result.multi_face_landmarks:
+        return {"face": False, "presence": 0.0, "runs": 1}
+    lm = result.multi_face_landmarks[0].landmark
+    landmarks = np.array([[float(p.x), float(p.y)] for p in lm[:NUM_LANDMARKS]], dtype=np.float32)
+    return {
+        "face": True,
+        # solutions API does not expose a scalar presence score like T1; use a
+        # neutral positive confidence so fusion can still prefer T1 on ties.
+        "presence": 1.0,
+        "runs": 1,
+        "landmarks": landmarks,
+    }
+
+
+# ------------------------------------------------------------------ fusion
+
+def _timed(fn, arg):
+    t0 = time.time()
+    try:
+        result = fn(arg)
+    except Exception as exc:
+        return {
+            "face": False,
+            "presence": 0.0,
+            "runs": 0,
+            "ms": int((time.time() - t0) * 1000),
+            "error": str(exc),
+        }
+    result["ms"] = int((time.time() - t0) * 1000)
+    return result
+
+
+def _summary(source):
+    if not source:
+        return None
+    keys = ("face", "presence", "runs", "ms", "side", "error")
+    return {k: source[k] for k in keys if source.get(k) is not None}
+
+
+def _fuse(sources, w, h):
+    t1 = sources.get("t1")
+    t3 = sources.get("t3")
+    t1_face = bool(t1 and t1.get("face") and t1.get("landmarks") is not None)
+    t3_face = bool(t3 and t3.get("face") and t3.get("landmarks") is not None)
+
+    summary = {"t1": _summary(t1), "t3": _summary(t3)}
+    summary = {k: v for k, v in summary.items() if v is not None}
+
+    if not t1_face and not t3_face:
+        presence = max(
+            [float(s.get("presence", 0.0)) for s in sources.values()] or [0.0]
+        )
+        runs = sum(int(s.get("runs", 0)) for s in sources.values())
+        return {
+            "face": False,
+            "presence": round(presence, 2),
+            "runs": runs,
+            "size": [w, h],
+            "sources": summary,
+            "fusion": {"method": "none", "distance": -1, "sources": 0},
+        }
+
+    if t1_face and not t3_face:
+        landmarks = np.asarray(t1["landmarks"], dtype=np.float32)
+        presence = float(t1["presence"])
+        runs = int(t1.get("runs", 0))
+        side = t1.get("side")
+        method = "t1"
+        distance = -1.0
+        used = 1
+    elif t3_face and not t1_face:
+        landmarks = np.asarray(t3["landmarks"], dtype=np.float32)
+        presence = float(t3["presence"])
+        runs = int(t3.get("runs", 0))
+        side = None
+        method = "t3"
+        distance = -1.0
+        used = 1
+    else:
+        a = np.asarray(t1["landmarks"], dtype=np.float32)
+        b = np.asarray(t3["landmarks"], dtype=np.float32)
+        distance = float(np.mean(np.linalg.norm(a - b, axis=1)))
+        if distance <= AGREE_DISTANCE:
+            weight_t1 = 0.6 if float(t1["presence"]) >= 5.0 else 0.5
+            landmarks = a * weight_t1 + b * (1.0 - weight_t1)
+            method = "average"
+            used = 2
+        elif float(t1["presence"]) >= PRESENCE_MIN:
+            landmarks = a
+            method = "t1"
+            used = 1
+        else:
+            landmarks = b
+            method = "t3"
+            used = 1
+        presence = max(float(t1["presence"]), 1.0 if t3_face else 0.0)
+        runs = int(t1.get("runs", 0)) + int(t3.get("runs", 0))
+        side = t1.get("side")
+
+    return {
+        "face": True,
+        "presence": round(presence, 2),
+        "runs": runs,
+        "size": [w, h],
+        "side": side,
+        "landmarks": [
+            [round(float(x), 5), round(float(y), 5)] for x, y in landmarks
+        ],
+        "sources": summary,
+        "fusion": {
+            "method": method,
+            "distance": round(distance, 4),
+            "sources": used,
+        },
+    }
+
+
+def detect_jpeg(jpeg_bytes, mode="all"):
+    """Detect landmarks in JPEG bytes.
+
+    mode: "all" = T1 + T3 in parallel (default)
+          "t1"  = TFLite + ROI only
+          "t3"  = MediaPipe Tasks only
+    """
+    img = Image.open(io.BytesIO(jpeg_bytes))
+    img = ImageOps.exif_transpose(img).convert("RGB")
+    rgb_uint8 = np.asarray(img, dtype=np.uint8)
+    h, w = rgb_uint8.shape[:2]
+    rgb_float = rgb_uint8.astype(np.float32) / 255.0
+
+    sources = {}
+    if mode in ("all", "t1"):
+        f1 = _executor.submit(_timed, _detect_t1, rgb_float)
+    else:
+        f1 = None
+    if mode in ("all", "t3"):
+        f3 = _executor.submit(_timed, _detect_t3, (rgb_uint8, rgb_float))
+    else:
+        f3 = None
+
+    if f1 is not None:
+        sources["t1"] = f1.result()
+    if f3 is not None:
+        sources["t3"] = f3.result()
+
+    return _fuse(sources, w, h)
+
+
 if __name__ == "__main__":
     import sys
-    import time
 
     path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(BASE_DIR, "local-artifacts", "face.jpg")
     with open(path, "rb") as f:
@@ -230,7 +438,9 @@ if __name__ == "__main__":
     t0 = time.time()
     result = detect_jpeg(data)
     print(f"{time.time() - t0:.2f}s", "face" if result["face"] else "no face",
-          "presence", result["presence"], "runs", result["runs"])
+          "presence", result["presence"], "runs", result["runs"],
+          "fusion", result.get("fusion"))
+    print("sources", result.get("sources"))
     if result["face"]:
         xs = [p[0] for p in result["landmarks"]]
         ys = [p[1] for p in result["landmarks"]]

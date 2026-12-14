@@ -10,10 +10,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { loadImage, type Image as NitroImage } from 'react-native-nitro-image';
 import RNFS from 'react-native-fs';
 import { colors } from '../constants/theme';
-import { detectFace, resetFaceTracking, type FaceLandmarks, type FaceDetectOutcome } from '../services/faceMesh';
+import { detectFace, resetFaceTracking, type FaceLandmarks } from '../services/faceMesh';
 import {
   detectFaceViaServer, loadArServerUrl, saveArServerUrl, DEFAULT_AR_SERVER_URL,
 } from '../services/arDetectServer';
+import { fuseFaces, LandmarkSmoother } from '../services/landmarkFusion';
+import { detectAcneLesions } from '../services/yoloAcne';
+import type { LesionBox } from '../types';
 import MakeupOverlay from '../components/MakeupOverlay';
 import type { RegionKey } from '../services/face/landmarks';
 
@@ -35,6 +38,10 @@ interface CapturedFrame {
   uri: string;
   width: number;
   height: number;
+}
+
+function formatPresence(value: number | undefined): string {
+  return value === undefined || !Number.isFinite(value) ? '-' : value.toFixed(1);
 }
 
 /**
@@ -116,8 +123,16 @@ export default function ARStreamScreen() {
   const runningRef = useRef(false);
   const busyRef = useRef(false);
   const lastDisplayPathRef = useRef<string | null>(null);
+  const smootherRef = useRef(new LandmarkSmoother());
+  const lastFaceRef = useRef<FaceLandmarks | null>(null);
+  const holdRef = useRef(0);
+  const frameCountRef = useRef(0);
+  const acneBusyRef = useRef(false);
+  const lastAcneAtRef = useRef(0);
   const [serverUrl, setServerUrl] = useState(DEFAULT_AR_SERVER_URL);
   const [serverNote, setServerNote] = useState('');
+  const [acneCount, setAcneCount] = useState<number | null>(null);
+  const [acneNote, setAcneNote] = useState('');
 
   useEffect(() => {
     loadArServerUrl().then(setServerUrl).catch(() => {});
@@ -146,56 +161,101 @@ export default function ARStreamScreen() {
       const displayPath = await img.saveToTemporaryFileAsync('jpg', 65);
       img.dispose();
 
-      let outcome: FaceDetectOutcome | null = null;
-      let mode: 'server' | 'device' = 'device';
-      let deviceMs = 0;
-      let serverMs = 0;
-      let note = '';
+      frameCountRef.current += 1;
+      const frameN = frameCountRef.current;
+      const nowMs = Date.now();
+      if (!acneBusyRef.current && (frameN === 1 || frameN % 6 === 0 || nowMs - lastAcneAtRef.current > 5000)) {
+        acneBusyRef.current = true;
+        lastAcneAtRef.current = nowMs;
+        const acneUri = `file://${displayPath}`;
+        detectAcneLesions(acneUri)
+          .then((boxes) => {
+            if (!runningRef.current) return;
+            setAcneCount(boxes.length);
+            setAcneNote(boxes.length > 0 ? `فحص البشرة أثناء الحركة: ${boxes.length} موضع` : 'فحص البشرة أثناء الحركة: لا مواضع واضحة');
+          })
+          .catch(() => {
+            if (!runningRef.current) return;
+            setAcneNote('فحص البشرة غير متاح على هذا الجهاز');
+          })
+          .finally(() => {
+            acneBusyRef.current = false;
+          });
+      }
 
+      const frameStart = Date.now();
       const url = serverUrl.trim();
-      if (url) {
-        try {
-          const srv = await detectFaceViaServer(displayPath, url);
-          serverMs = srv.ms;
-          if (srv.face) {
-            outcome = {
-              face: srv.face,
-              bestPresence: srv.bestPresence,
-              bestSide: 0,
-              runs: srv.runs,
-            };
-            mode = 'server';
-          } else {
-            note = `السيرفر لم يجد وجهاً (presence ${srv.bestPresence.toFixed(1)}) — تجربة الهاتف`;
-          }
-        } catch (e: any) {
-          note = `السيرفر غير متاح (${e?.message || e}) — تجربة الهاتف`;
-        }
+
+      // All detectors run on the same upright frame, in parallel:
+      //  - device: TFLite face_landmark locally (T2)
+      //  - server: TFLite+ROI (T1) and MediaPipe FaceMesh (T3), fused on the PC
+      const deviceStart = Date.now();
+      const devicePromise = detectFace({
+        data: new Uint8Array(raw.buffer),
+        width: raw.width,
+        height: raw.height,
+        pixelFormat: String(raw.pixelFormat),
+        bytesPerRow: Number.isInteger(rowBytes) && rowBytes >= raw.width * 4 ? rowBytes : undefined,
+      }).then((result) => ({ result, ms: Date.now() - deviceStart }));
+
+      const serverPromise = url
+        ? detectFaceViaServer(displayPath, url)
+        : Promise.resolve(null);
+
+      const [deviceSettled, serverSettled] = await Promise.allSettled([
+        devicePromise, serverPromise,
+      ] as const);
+
+      const deviceOutcome = deviceSettled.status === 'fulfilled' ? deviceSettled.value.result : null;
+      const deviceMs = deviceSettled.status === 'fulfilled' ? deviceSettled.value.ms : 0;
+      const serverOutcome = serverSettled.status === 'fulfilled' ? serverSettled.value : null;
+
+      let note = '';
+      if (serverSettled.status === 'rejected') {
+        const reason = serverSettled.reason as { message?: string } | undefined;
+        note = `السيرفر غير متاح (${reason?.message || String(serverSettled.reason)})`;
+      } else if (serverOutcome && !serverOutcome.face) {
+        note = `السيرفر لم يجد وجهاً (presence ${formatPresence(serverOutcome.bestPresence)})`;
+      }
+      if (deviceSettled.status === 'rejected') {
+        const reason = deviceSettled.reason as { message?: string } | undefined;
+        const msg = `الجهاز: ${reason?.message || String(deviceSettled.reason)}`;
+        note = note ? `${note} · ${msg}` : msg;
       }
 
-      if (!outcome) {
-        const t0 = Date.now();
-        outcome = await detectFace({
-          data: new Uint8Array(raw.buffer),
-          width: raw.width,
-          height: raw.height,
-          pixelFormat: String(raw.pixelFormat),
-          bytesPerRow: Number.isInteger(rowBytes) && rowBytes >= raw.width * 4 ? rowBytes : undefined,
-        });
-        deviceMs = Date.now() - t0;
-        mode = 'device';
+      const fused = fuseFaces(serverOutcome?.face ?? null, deviceOutcome?.face ?? null);
+      let nextFace: FaceLandmarks | null = null;
+      let held = false;
+      if (fused) {
+        holdRef.current = 0;
+        nextFace = {
+          landmarks: smootherRef.current.smooth(fused.landmarks),
+          presence: fused.presence,
+        };
+      } else if (lastFaceRef.current && holdRef.current < 2) {
+        holdRef.current += 1;
+        held = true;
+        nextFace = lastFaceRef.current;
+      } else {
+        holdRef.current = 0;
+        smootherRef.current.reset();
       }
+      lastFaceRef.current = nextFace;
+      setFace(nextFace);
 
-      setFace(outcome.face);
-      setPerf(
-        mode === 'server'
-          ? `سيرفر ${serverMs} ms · ${outcome.face ? 'وجه مكتشف' : 'لا وجه'}`
-          : `${deviceMs} ms · ${outcome.face ? 'وجه مكتشف' : 'لا وجه'}`,
-      );
+      const t1 = serverOutcome?.sources?.t1;
+      const t3 = serverOutcome?.sources?.t3;
+      const sourceLabel = fused
+        ? (fused.sources === 2 ? 'T1+T2+T3' : serverOutcome?.face ? 'T1+T3(server)' : 'T2(device)')
+        : held ? 'hold' : 'none';
+      const totalMs = Date.now() - frameStart;
+      setPerf(`${sourceLabel} · ${totalMs} ms · ${nextFace ? 'وجه مكتشف' : 'لا وجه'}`);
       setDebug(
-        `${mode} · presence ${outcome.bestPresence === -Infinity ? 'n/a' : outcome.bestPresence.toFixed(1)}` +
-        ` · runs ${outcome.runs}` +
-        (mode === 'device' && outcome.bestSide ? ` · side ${outcome.bestSide.toFixed(2)}` : '') +
+        `src ${sourceLabel}` +
+        ` · T1 ${t1 ? `${t1.face ? '✓' : '✗'} ${formatPresence(t1.presence)} ${t1.ms}ms` : '-'}` +
+        ` · T2 ${deviceOutcome ? `${deviceOutcome.face ? '✓' : '✗'} ${formatPresence(deviceOutcome.bestPresence)} ${deviceMs}ms` : '-'}` +
+        ` · T3 ${t3 ? `${t3.face ? '✓' : '✗'} ${formatPresence(t3.presence)} ${t3.ms}ms` : '-'}` +
+        (fused && fused.distance >= 0 ? ` · Δ ${fused.distance.toFixed(3)}` : '') +
         ` · ${raw.width}x${raw.height} ${String(raw.pixelFormat)} · ${orientation}`,
       );
       setServerNote(note);
@@ -222,6 +282,14 @@ export default function ARStreamScreen() {
     setCamError(null);
     setFrames(0);
     resetFaceTracking();
+    smootherRef.current.reset();
+    lastFaceRef.current = null;
+    holdRef.current = 0;
+    frameCountRef.current = 0;
+    acneBusyRef.current = false;
+    lastAcneAtRef.current = 0;
+    setAcneCount(null);
+    setAcneNote('');
     runningRef.current = true;
     setRunning(true);
     loop();
@@ -292,6 +360,7 @@ export default function ARStreamScreen() {
           />
         </View>
         {serverNote ? <Text style={s.serverNote}>{serverNote}</Text> : null}
+        {acneNote ? <Text style={s.acneNote}>{acneNote}</Text> : null}
         <View style={s.regionsRow}>
           {REGION_OPTIONS.map((r) => (
             <Pressable
@@ -362,6 +431,7 @@ const s = StyleSheet.create({
     textAlign: 'left', writingDirection: 'ltr',
   },
   serverNote: { color: '#FF9800', fontSize: 12, textAlign: 'center', alignSelf: 'stretch' },
+  acneNote: { color: '#80CBC4', fontSize: 12, textAlign: 'center', alignSelf: 'stretch' },
   regionsRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 },
   chip: {
     paddingVertical: 8, paddingHorizontal: 14, borderRadius: 20,

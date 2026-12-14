@@ -8,11 +8,27 @@ import type { Pt } from './face/landmarks';
  * base64 JSON to the dev server's `/api/ar/detect`, which runs the same
  * face_landmark model on the PC and returns 468 normalized landmarks.
  */
+export interface ServerSourceInfo {
+  face: boolean;
+  presence: number;
+  runs: number;
+  ms: number;
+  error?: string;
+}
+
+export interface ServerFusionInfo {
+  method?: string;
+  distance?: number;
+  sources?: number;
+}
+
 export interface ServerDetectOutcome {
   face: { landmarks: Pt[]; presence: number } | null;
   bestPresence: number;
   runs: number;
   ms: number;
+  sources?: { t1?: ServerSourceInfo; t3?: ServerSourceInfo };
+  fusion?: ServerFusionInfo;
 }
 
 const URL_FILE = `${RNFS.DocumentDirectoryPath}/ar_server_url.txt`;
@@ -47,6 +63,19 @@ interface ServerResponse {
   presence?: number;
   runs?: number;
   landmarks?: [number, number][];
+  sources?: { t1?: ServerSourceInfo; t3?: ServerSourceInfo };
+  fusion?: ServerFusionInfo;
+}
+
+function parseSource(raw: ServerSourceInfo | undefined): ServerSourceInfo | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  return {
+    face: Boolean(raw.face),
+    presence: Number(raw.presence) || 0,
+    runs: Number(raw.runs) || 0,
+    ms: Number(raw.ms) || 0,
+    error: typeof raw.error === 'string' ? raw.error : undefined,
+  };
 }
 
 export async function detectFaceViaServer(
@@ -70,8 +99,12 @@ export async function detectFaceViaServer(
     if (!data.ok) throw new Error(data.error || 'server error');
     const presence = Number(data.presence) || 0;
     const runs = Number(data.runs) || 0;
+    const sources = {
+      t1: parseSource(data.sources?.t1),
+      t3: parseSource(data.sources?.t3),
+    };
     if (!data.face || !Array.isArray(data.landmarks)) {
-      return { face: null, bestPresence: presence, runs, ms };
+      return { face: null, bestPresence: presence, runs, ms, sources, fusion: data.fusion };
     }
     const landmarks: Pt[] = data.landmarks.map((p) => ({ x: p[0], y: p[1] }));
     return {
@@ -79,6 +112,8 @@ export async function detectFaceViaServer(
       bestPresence: presence,
       runs,
       ms,
+      sources,
+      fusion: data.fusion,
     };
   } finally {
     clearTimeout(timer);
