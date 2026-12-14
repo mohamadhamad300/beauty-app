@@ -6,6 +6,7 @@
 export interface Pt {
   x: number;
   y: number;
+  z?: number;
 }
 
 export const FACE_OVAL = [

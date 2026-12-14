@@ -18,6 +18,7 @@ import { fuseFaces, LandmarkSmoother } from '../services/landmarkFusion';
 import { detectAcneLesions } from '../services/yoloAcne';
 import type { LesionBox } from '../types';
 import MakeupOverlay from '../components/MakeupOverlay';
+import FaceMeshOverlay from '../components/FaceMeshOverlay';
 import type { RegionKey } from '../services/face/landmarks';
 
 const { width: SCREEN_W } = Dimensions.get('window');
@@ -117,6 +118,7 @@ export default function ARStreamScreen() {
   const [debug, setDebug] = useState('');
   const [frames, setFrames] = useState(0);
   const [camError, setCamError] = useState<string | null>(null);
+  const [showMesh, setShowMesh] = useState(true);
   const [regions, setRegions] = useState<Record<RegionKey, boolean>>({
     lips: true, eyes: true, nose: true, face: true, blush: true,
   });
@@ -370,6 +372,11 @@ export default function ARStreamScreen() {
               <Text style={[s.chipText, regions[r.key] && s.chipTextOn]}>{r.label}</Text>
             </Pressable>
           ))}
+          <Pressable
+            onPress={() => setShowMesh((v) => !v)}
+            style={[s.chip, showMesh && s.chipOn]}>
+            <Text style={[s.chipText, showMesh && s.chipTextOn]}>شبكة 3D</Text>
+          </Pressable>
         </View>
 
         {!running ? (
@@ -397,6 +404,14 @@ export default function ARStreamScreen() {
         {captured ? (
           <View style={[s.resultCard, { width: cardW, height: cardH }]}>
             <Image source={{ uri: captured.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+            {face && showMesh ? (
+              <FaceMeshOverlay
+                landmarks={face.landmarks}
+                width={cardW}
+                height={cardH}
+                alpha={0.28}
+              />
+            ) : null}
             {face ? (
               <MakeupOverlay
                 landmarks={face.landmarks}

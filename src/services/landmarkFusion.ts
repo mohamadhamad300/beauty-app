@@ -94,6 +94,7 @@ export function fuseFaces(
       return {
         x: p.x * serverWeight + q.x * deviceWeight,
         y: p.y * serverWeight + q.y * deviceWeight,
+        z: (p.z ?? 0) * serverWeight + (q.z ?? 0) * deviceWeight,
       };
     });
     return {
@@ -137,6 +138,7 @@ export class LandmarkSmoother {
     const out = next.map((p, i) => ({
       x: prev[i].x + alpha * (p.x - prev[i].x),
       y: prev[i].y + alpha * (p.y - prev[i].y),
+      z: (prev[i].z ?? 0) + alpha * ((p.z ?? 0) - (prev[i].z ?? 0)),
     }));
     this.prev = out;
     return out;

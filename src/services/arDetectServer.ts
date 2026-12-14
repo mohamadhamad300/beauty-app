@@ -62,7 +62,7 @@ interface ServerResponse {
   face?: boolean;
   presence?: number;
   runs?: number;
-  landmarks?: [number, number][];
+  landmarks?: [number, number, number?][];
   sources?: { t1?: ServerSourceInfo; t3?: ServerSourceInfo };
   fusion?: ServerFusionInfo;
 }
@@ -106,7 +106,7 @@ export async function detectFaceViaServer(
     if (!data.face || !Array.isArray(data.landmarks)) {
       return { face: null, bestPresence: presence, runs, ms, sources, fusion: data.fusion };
     }
-    const landmarks: Pt[] = data.landmarks.map((p) => ({ x: p[0], y: p[1] }));
+    const landmarks: Pt[] = data.landmarks.map((p) => ({ x: p[0], y: p[1], z: p[2] ?? 0 }));
     return {
       face: { landmarks, presence },
       bestPresence: presence,

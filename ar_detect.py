@@ -13,6 +13,7 @@ contribute per frame.
 """
 
 import io
+import json
 import os
 import threading
 import time
@@ -148,11 +149,13 @@ def _to_normalized(lm, roi, w, h):
     y1 = roi["cy"] * h - side_px / 2.0
     xs = (x1 + (lm[:, 0] / INPUT) * side_px) / w
     ys = (y1 + (lm[:, 1] / INPUT) * side_px) / h
-    return np.stack([xs, ys], axis=1)
+    # z is in the same model units as x/y; normalize by image width like x.
+    zs = ((lm[:, 2] / INPUT) * side_px) / w if lm.shape[1] > 2 else np.zeros_like(xs)
+    return np.stack([xs, ys, zs], axis=1)
 
 
 def _next_roi(landmarks, w, h):
-    pts = landmarks[FACE_OVAL]
+    pts = landmarks[FACE_OVAL][:, :2]
     x1, y1 = pts.min(axis=0)
     x2, y2 = pts.max(axis=0)
     ow = (x2 - x1) * w
@@ -284,7 +287,10 @@ def _detect_t3(rgb):
     if not result.multi_face_landmarks:
         return {"face": False, "presence": 0.0, "runs": 1}
     lm = result.multi_face_landmarks[0].landmark
-    landmarks = np.array([[float(p.x), float(p.y)] for p in lm[:NUM_LANDMARKS]], dtype=np.float32)
+    landmarks = np.array(
+        [[float(p.x), float(p.y), float(getattr(p, "z", 0.0))] for p in lm[:NUM_LANDMARKS]],
+        dtype=np.float32,
+    )
     return {
         "face": True,
         # solutions API does not expose a scalar presence score like T1; use a
@@ -295,7 +301,63 @@ def _detect_t3(rgb):
     }
 
 
-# ------------------------------------------------------------------ fusion
+# --------------------------------------------------------- 3DMM-lite shape
+
+_MEAN_SHAPE = None  # Nx3 normalized (face box space)
+
+
+def _load_mean_shape():
+    global _MEAN_SHAPE
+    if _MEAN_SHAPE is not None:
+        return _MEAN_SHAPE
+    path = os.path.join(BASE_DIR, "ml_backend", "priv", "scripts", "face_mean_shape.json")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        arr = np.array(data, dtype=np.float32)
+        if arr.shape == (NUM_LANDMARKS, 3):
+            _MEAN_SHAPE = arr
+            return _MEAN_SHAPE
+    except Exception:
+        pass
+    return None
+
+
+def _shape3dmm(landmarks):
+    """Describe face as mean-shape + deviation (3DMM-lite).
+
+    Returns simple linear params: scale/translation aligning the stored mean to
+    this face, and a deviation summary (mean abs residual in normalized units).
+    """
+    mean = _load_mean_shape()
+    if mean is None:
+        return None
+    pts = np.asarray(landmarks, dtype=np.float32)
+    if pts.shape[0] != mean.shape[0]:
+        return None
+    # normalize detected face into its own box (same space as mean)
+    xy = pts[:, :2]
+    minxy = xy.min(axis=0)
+    maxxy = xy.max(axis=0)
+    size = np.maximum(maxxy - minxy, 1e-5)
+    norm = (xy - minxy) / size
+    mean_xy = mean[:, :2]
+    # linear fit: norm ~= s * mean_xy + t  (least squares, uniform scale)
+    mean_c = mean_xy - mean_xy.mean(axis=0)
+    norm_c = norm - norm.mean(axis=0)
+    denom = float(np.sum(mean_c * mean_c)) or 1.0
+    s = float(np.sum(mean_c * norm_c) / denom)
+    t = (norm.mean(axis=0) - s * mean_xy.mean(axis=0)).tolist()
+    pred = s * mean_xy + np.array(t, dtype=np.float32)
+    resid = norm - pred
+    dev = float(np.mean(np.linalg.norm(resid, axis=1)))
+    # per-region deviation gives a compact "how different" signal
+    return {
+        "scale": round(s, 4),
+        "tx": round(float(t[0]), 4),
+        "ty": round(float(t[1]), 4),
+        "deviation": round(dev, 5),
+    }
 
 def _timed(fn, arg):
     t0 = time.time()
@@ -380,14 +442,15 @@ def _fuse(sources, w, h):
         runs = int(t1.get("runs", 0)) + int(t3.get("runs", 0))
         side = t1.get("side")
 
-    return {
+    result = {
         "face": True,
         "presence": round(presence, 2),
         "runs": runs,
         "size": [w, h],
         "side": side,
         "landmarks": [
-            [round(float(x), 5), round(float(y), 5)] for x, y in landmarks
+            [round(float(x), 5), round(float(y), 5), round(float(z), 5)]
+            for x, y, z in landmarks
         ],
         "sources": summary,
         "fusion": {
@@ -396,6 +459,10 @@ def _fuse(sources, w, h):
             "sources": used,
         },
     }
+    shape = _shape3dmm(landmarks)
+    if shape is not None:
+        result["shape3dmm"] = shape
+    return result
 
 
 def detect_jpeg(jpeg_bytes, mode="all"):
