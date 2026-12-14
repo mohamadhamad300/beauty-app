@@ -29,3 +29,5 @@ ml_venv/
 ml_backend/yolov5/
 ml_backend/models/acne_tflite/
 ml_backend/models/*.onnx
+ml_backend/models/*.tflite
+ml_backend/models/*_saved_model/

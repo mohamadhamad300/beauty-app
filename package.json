@@ -17,7 +17,6 @@
     "buffer": "^6.0.3",
     "hermes-compiler": "^250829098.0.2",
     "lucide-react-native": "^0.577.0",
-    "phoenix": "^1.8.7",
     "react": "19.2.3",
     "react-native": "0.85.3",
     "react-native-fast-tflite": "^3.0.1",
