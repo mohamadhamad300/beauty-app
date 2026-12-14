@@ -9,26 +9,28 @@
  */
 import RNFS from 'react-native-fs';
 import { loadTensorflowModel, type TfliteModel } from 'react-native-fast-tflite';
-import { coarseRois, nextRoi, type Pt, type Roi } from './face/landmarks';
+import { nextRoi, coarseRois, type Pt, type Roi } from './face/landmarks';
+import { buildInput, INPUT, type RawImage } from './face/preprocess';
 
 const MODEL_ASSET = 'face_landmark.tflite';
 const MODEL_DEST = `${RNFS.DocumentDirectoryPath}/face_landmark.tflite`;
-const INPUT = 192;
 const NUM_LANDMARKS = 468;
 /** Presence is a raw logit; the true face scores well above this. */
 const PRESENCE_MIN = 3;
 
-export interface RawImage {
-  /** Packed 4-byte pixels (BGRA on Android, RGBA on iOS). */
-  data: Uint8Array;
-  width: number;
-  height: number;
-  pixelFormat?: string;
-}
-
 export interface FaceLandmarks {
   landmarks: Pt[];
   presence: number;
+}
+
+export interface FaceDetectOutcome {
+  face: FaceLandmarks | null;
+  /** Highest presence logit seen this frame (diagnostics). */
+  bestPresence: number;
+  /** ROI side of that best run. */
+  bestSide: number;
+  /** Number of model inferences this frame. */
+  runs: number;
 }
 
 let modelPromise: Promise<TfliteModel> | null = null;
@@ -45,49 +47,6 @@ async function getModel(): Promise<TfliteModel> {
     })();
   }
   return modelPromise;
-}
-
-function channelOffsets(fmt: string): { r: number; g: number; b: number } {
-  if (fmt === 'rgba' || fmt === 'rgb') return { r: 0, g: 1, b: 2 };
-  if (fmt === 'argb') return { r: 1, g: 2, b: 3 };
-  if (fmt === 'abgr') return { r: 3, g: 2, b: 1 };
-  return { r: 2, g: 1, b: 0 }; // bgra (Android default)
-}
-
-function buildInput(raw: RawImage, roi: Roi): Float32Array {
-  const long = Math.max(raw.width, raw.height);
-  const sidePx = Math.max(32, roi.side * long);
-  const x1 = roi.cx * raw.width - sidePx / 2;
-  const y1 = roi.cy * raw.height - sidePx / 2;
-  const { r: ro, g: go, b: bo } = channelOffsets(String(raw.pixelFormat || '').toLowerCase());
-  const out = new Float32Array(INPUT * INPUT * 3);
-  const step = sidePx / INPUT;
-  for (let oy = 0; oy < INPUT; oy++) {
-    const sy = y1 + (oy + 0.5) * step - 0.5;
-    for (let ox = 0; ox < INPUT; ox++) {
-      const sx = x1 + (ox + 0.5) * step - 0.5;
-      const dst = (oy * INPUT + ox) * 3;
-      if (sx < 0 || sy < 0 || sx >= raw.width - 1 || sy >= raw.height - 1) {
-        // zero padding outside the image (matches training preprocessing)
-        continue;
-      }
-      const ix = Math.floor(sx);
-      const iy = Math.floor(sy);
-      const fx = sx - ix;
-      const fy = sy - iy;
-      const i00 = (iy * raw.width + ix) * 4;
-      const i10 = i00 + 4;
-      const i01 = i00 + raw.width * 4;
-      const i11 = i01 + 4;
-      for (let c = 0; c < 3; c++) {
-        const off = c === 0 ? ro : c === 1 ? go : bo;
-        const top = raw.data[i00 + off] * (1 - fx) + raw.data[i10 + off] * fx;
-        const bot = raw.data[i01 + off] * (1 - fx) + raw.data[i11 + off] * fx;
-        out[dst + c] = (top * (1 - fy) + bot * fy) / 255;
-      }
-    }
-  }
-  return out;
 }
 
 async function runRoi(model: TfliteModel, raw: RawImage, roi: Roi): Promise<FaceLandmarks | null> {
@@ -128,17 +87,30 @@ async function refine(model: TfliteModel, raw: RawImage, start: FaceLandmarks): 
   return cur;
 }
 
-/** Detect face landmarks in a raw RGBA/BGRA image. Returns null when no face. */
-export async function detectFace(raw: RawImage): Promise<FaceLandmarks | null> {
+/** Detect face landmarks in a raw RGBA/BGRA image. Returns null face when none. */
+export async function detectFace(raw: RawImage): Promise<FaceDetectOutcome> {
   const model = await getModel();
+  let runs = 0;
+  let bestPresence = -Infinity;
+  let bestSide = 0;
+
+  const track = async (roi: Roi): Promise<FaceLandmarks | null> => {
+    runs += 1;
+    const r = await runRoi(model, raw, roi);
+    if (r && r.presence > bestPresence) {
+      bestPresence = r.presence;
+      bestSide = roi.side;
+    }
+    return r;
+  };
 
   if (tracked) {
-    const r = await runRoi(model, raw, tracked);
+    const r = await track(tracked);
     if (r && r.presence >= PRESENCE_MIN) {
       const refined = await refine(model, raw, r);
       if (refined) {
         tracked = nextRoi(refined.landmarks, raw.width, raw.height);
-        return refined;
+        return { face: refined, bestPresence, bestSide, runs };
       }
     }
     tracked = null;
@@ -146,7 +118,7 @@ export async function detectFace(raw: RawImage): Promise<FaceLandmarks | null> {
 
   let best: FaceLandmarks | null = null;
   for (const roi of coarseRois()) {
-    const r = await runRoi(model, raw, roi);
+    const r = await track(roi);
     if (r && (!best || r.presence > best.presence)) {
       best = r;
     }
@@ -155,14 +127,14 @@ export async function detectFace(raw: RawImage): Promise<FaceLandmarks | null> {
     }
   }
   if (!best || best.presence < PRESENCE_MIN) {
-    return null;
+    return { face: null, bestPresence, bestSide, runs };
   }
   const refined = await refine(model, raw, best);
   if (!refined) {
-    return null;
+    return { face: null, bestPresence, bestSide, runs };
   }
   tracked = nextRoi(refined.landmarks, raw.width, raw.height);
-  return refined;
+  return { face: refined, bestPresence, bestSide, runs };
 }
 
 /** Forget the tracked face (e.g. when the camera session stops). */

@@ -77,13 +77,26 @@ export function nextRoi(landmarks: Pt[], imgW: number, imgH: number): Roi {
   };
 }
 
-/** Coarse search grid used when no previous face is tracked. */
+/**
+ * Coarse search grid used when no previous face is tracked.
+ * Ordered by likelihood for a selfie so the early exit hits fast.
+ */
 export function coarseRois(): Roi[] {
   const rois: Roi[] = [];
-  for (const side of [0.45, 0.65]) {
-    for (const cx of [0.35, 0.5, 0.65]) {
-      for (const cy of [0.2, 0.35, 0.5]) {
-        rois.push({ cx, cy, side });
+  const seen = new Set<string>();
+  const add = (cx: number, cy: number, side: number) => {
+    const key = `${cx}|${cy}|${side}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      rois.push({ cx, cy, side });
+    }
+  };
+  add(0.5, 0.35, 0.45);
+  add(0.5, 0.35, 0.6);
+  for (const side of [0.4, 0.6]) {
+    for (const cx of [0.3, 0.5, 0.7]) {
+      for (const cy of [0.15, 0.3, 0.45, 0.6]) {
+        add(cx, cy, side);
       }
     }
   }

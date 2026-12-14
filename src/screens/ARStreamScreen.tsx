@@ -60,6 +60,7 @@ export default function ARStreamScreen() {
   const [face, setFace] = useState<FaceLandmarks | null>(null);
   const [captured, setCaptured] = useState<CapturedFrame | null>(null);
   const [perf, setPerf] = useState('');
+  const [debug, setDebug] = useState('');
   const [frames, setFrames] = useState(0);
   const [camError, setCamError] = useState<string | null>(null);
   const [regions, setRegions] = useState<Record<RegionKey, boolean>>({
@@ -84,15 +85,20 @@ export default function ARStreamScreen() {
         : loaded;
       const raw = await img.toRawPixelDataAsync();
       const t0 = Date.now();
-      const result = await detectFace({
+      const outcome = await detectFace({
         data: new Uint8Array(raw.buffer),
         width: raw.width,
         height: raw.height,
         pixelFormat: String(raw.pixelFormat),
       });
       const dt = Date.now() - t0;
-      setFace(result);
-      setPerf(`${dt} ms${result ? ' · وجه مكتشف' : ' · لا وجه'}`);
+      setFace(outcome.face);
+      setPerf(`${dt} ms · ${outcome.face ? 'وجه مكتشف' : 'لا وجه'}`);
+      setDebug(
+        `presence ${outcome.bestPresence === -Infinity ? 'n/a' : outcome.bestPresence.toFixed(1)}` +
+        ` · runs ${outcome.runs} · side ${outcome.bestSide ? outcome.bestSide.toFixed(2) : '-'}` +
+        ` · ${raw.width}x${raw.height} ${String(raw.pixelFormat)}`,
+      );
       setCaptured({ uri: photoPath, width: raw.width, height: raw.height });
       setFrames((f) => f + 1);
       setCamError(null);
@@ -192,6 +198,7 @@ export default function ARStreamScreen() {
           {running ? `إطارات: ${frames}` : 'متوقف'}
           {perf ? ` · ${perf}` : ''}
         </Text>
+        {debug ? <Text style={s.debug}>{debug}</Text> : null}
 
         {camError ? (
           <View style={s.errorBox}>
@@ -244,6 +251,7 @@ const s = StyleSheet.create({
   stopBtn: { backgroundColor: '#D32F2F' },
   startBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
   stats: { color: '#999', fontSize: 13 },
+  debug: { color: '#666', fontSize: 11, textAlign: 'center' },
   hint: { color: '#777', fontSize: 13, textAlign: 'center', marginTop: 8 },
   resultCard: { borderRadius: 12, overflow: 'hidden', backgroundColor: '#000' },
   errorBox: { backgroundColor: '#3a1a1a', padding: 10, borderRadius: 8, alignSelf: 'stretch' },
