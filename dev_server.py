@@ -29,6 +29,18 @@ build_log = []
 build_type = "none"
 _github_cache = {"ts": 0, "data": None}
 
+# Latest camera frame received from the phone (app AR loop or /phone-camera page).
+_phone_stream = {
+    "jpeg": None,
+    "result": None,
+    "ts": 0.0,
+    "serial": 0,
+    "from": "",
+    "width": 0,
+    "height": 0,
+}
+_phone_lock = threading.Lock()
+
 def get_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -44,6 +56,45 @@ def log(msg):
 
 def apk_size(path):
     return os.path.getsize(path) if os.path.exists(path) else 0
+
+def _is_local_client(addr):
+    return addr in ("127.0.0.1", "::1", get_ip())
+
+def store_phone_frame(jpeg, result=None, source="", width=0, height=0):
+    """Keep the newest JPEG frame coming from the phone camera."""
+    if not jpeg or len(jpeg) < 128 or not jpeg.startswith(b"\xff\xd8"):
+        return None
+    if not (width and height):
+        try:
+            import io
+            from PIL import Image
+            with Image.open(io.BytesIO(jpeg)) as im:
+                width, height = im.size
+        except Exception:
+            width = height = 0
+    with _phone_lock:
+        _phone_stream["jpeg"] = jpeg
+        _phone_stream["result"] = result
+        _phone_stream["ts"] = time.time()
+        _phone_stream["serial"] += 1
+        _phone_stream["from"] = source
+        _phone_stream["width"] = int(width or 0)
+        _phone_stream["height"] = int(height or 0)
+        return _phone_stream["serial"]
+
+def phone_stream_meta():
+    with _phone_lock:
+        has = _phone_stream["jpeg"] is not None
+        age = int((time.time() - _phone_stream["ts"]) * 1000) if has else None
+        return {
+            "ok": has,
+            "serial": _phone_stream["serial"],
+            "age_ms": age,
+            "from": _phone_stream["from"],
+            "width": _phone_stream["width"],
+            "height": _phone_stream["height"],
+            "bytes": len(_phone_stream["jpeg"]) if has else 0,
+        }
 
 def fetch_json(url, timeout=6):
     req = urllib.request.Request(url, headers={"User-Agent": "beauty-dev-server", "Accept": "application/vnd.github+json"})
@@ -122,6 +173,64 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
             self.send_html(self.dashboard_html())
         elif path == "/ar":
             self.send_html(self.ar_page_html())
+        elif path == "/phone-camera":
+            self.send_html(self.phone_camera_html())
+        elif path == "/api/camera/frame":
+            with _phone_lock:
+                jpeg = _phone_stream["jpeg"]
+                serial = _phone_stream["serial"]
+                age = int((time.time() - _phone_stream["ts"]) * 1000) if jpeg else None
+            if not jpeg:
+                self.send_response(204)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("X-Frame-Serial", str(serial))
+            self.send_header("X-Frame-Age-Ms", str(age or 0))
+            self.send_header("Content-Length", str(len(jpeg)))
+            self.end_headers()
+            self.wfile.write(jpeg)
+        elif path == "/api/camera/latest":
+            try:
+                since = int((params.get("since") or ["-1"])[0])
+            except ValueError:
+                since = -1
+            with _phone_lock:
+                jpeg = _phone_stream["jpeg"]
+                result = _phone_stream["result"]
+                serial = _phone_stream["serial"]
+                ts = _phone_stream["ts"]
+                source = _phone_stream["from"]
+                width = _phone_stream["width"]
+                height = _phone_stream["height"]
+            if not jpeg:
+                self.send_json({"ok": False, "error": "no phone frames yet"})
+            elif serial <= since:
+                age = int((time.time() - ts) * 1000)
+                self.send_json({
+                    "ok": True, "unchanged": True, "serial": serial,
+                    "age_ms": age, "from": source, "width": width, "height": height,
+                })
+            else:
+                age = int((time.time() - ts) * 1000)
+                self.send_json({
+                    "ok": True,
+                    "unchanged": False,
+                    "serial": serial,
+                    "age_ms": age,
+                    "from": source,
+                    "width": width,
+                    "height": height,
+                    "bytes": len(jpeg),
+                    "image": base64.b64encode(jpeg).decode(),
+                    "result": result,
+                })
+        elif path == "/api/camera/state":
+            self.send_json(phone_stream_meta())
         elif path == "/api/ar/sample":
             sample = os.path.join(BASE_DIR, "local-artifacts", "face.jpg")
             if os.path.exists(sample):
@@ -186,14 +295,33 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         path = parsed.path
+        params = parse_qs(parsed.query)
         content_len = int(self.headers.get("Content-Length", 0))
-        body = self.rfile.read(content_len).decode() if content_len else "{}"
+        raw_body = self.rfile.read(content_len) if content_len else b""
         try:
-            data = json.loads(body)
-        except:
+            data = json.loads(raw_body.decode("utf-8", "replace"))
+        except Exception:
+            data = {}
+        if not isinstance(data, dict):
             data = {}
 
-        if path == "/api/ar/detect":
+        if path == "/api/camera/frame":
+            source = (params.get("source") or [self.client_address[0]])[0]
+            jpeg = raw_body
+            if jpeg[:1] in (b"{", b"["):
+                img_b64 = str(data.get("image") or "")
+                if img_b64.startswith("data:"):
+                    img_b64 = img_b64.split(",", 1)[-1]
+                try:
+                    jpeg = base64.b64decode(img_b64)
+                except Exception:
+                    jpeg = b""
+            serial = store_phone_frame(jpeg, result=None, source=source)
+            if serial is None:
+                self.send_json({"ok": False, "error": "not a JPEG frame"})
+            else:
+                self.send_json({"ok": True, "serial": serial, "bytes": len(jpeg)})
+        elif path == "/api/ar/detect":
             self._ar_detect(data)
         elif path == "/api/metro/start":
             threading.Thread(target=self._start_metro, daemon=True).start()
@@ -233,6 +361,15 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
             result = ar_detect.detect_jpeg(raw, mode=mode)
             result["ok"] = True
             result["ms"] = int((time.time() - t0) * 1000)
+
+            # Mirror the exact frame the phone just analysed, so the desktop
+            # viewer can show the phone camera without any extra app build.
+            ua = (self.headers.get("User-Agent") or "").lower()
+            if "okhttp" in ua or not _is_local_client(self.client_address[0]):
+                store_phone_frame(
+                    raw, result=result, source=self.client_address[0],
+                )
+
             fusion = result.get("fusion") or {}
             log(
                 f"AR detect[{mode}]: face={result['face']} presence={result['presence']} "
@@ -251,6 +388,13 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
         except Exception as e:
             return f"<html><body>ar_page.html missing: {e}</body></html>"
         return page.replace("/*__CONNS__*/{}", json.dumps(ar_connections()))
+
+    def phone_camera_html(self):
+        try:
+            with open(os.path.join(BASE_DIR, "phone_camera.html"), encoding="utf-8") as f:
+                return f.read()
+        except Exception as e:
+            return f"<html><body>phone_camera.html missing: {e}</body></html>"
 
     def _start_metro(self):
         global metro_process
@@ -425,6 +569,7 @@ h1{{font-size:20px;margin-bottom:4px;color:#fff}}
 <button class="btn btn-gray" id="dl-release" onclick="downloadApk('release')">Download Release APK</button>
 <button class="btn btn-gray" id="dl-debug" onclick="downloadApk('debug')">Download Debug APK</button>
 <a class="btn btn-blue" href="/ar" target="_blank" rel="noopener">Face Mesh Preview</a>
+<a class="btn btn-green" href="/phone-camera" target="_blank" rel="noopener">Phone Camera Stream</a>
 <a class="btn btn-gray" href="https://github.com/mohamadhamad300/beauty-app/actions" target="_blank" rel="noopener">GitHub Actions</a>
 <a class="btn btn-green" id="dl-ota" style="display:none" href="https://github.com/mohamadhamad300/beauty-app/releases/download/ota-latest/update.zip">Download OTA Update (zip)</a>
 <button class="btn btn-red" onclick="pushGitHub()">Push to GitHub</button>

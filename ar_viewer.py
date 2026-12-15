@@ -1,4 +1,4 @@
-﻿"""Glow AR â€” desktop face-mesh viewer.
+﻿"""Glow AR - desktop face-mesh viewer.
 
 A Tkinter window that runs the same MediaPipe face_landmark model on the PC
 and draws the 468-point mesh over a photo, so the algorithm can be checked
@@ -12,6 +12,10 @@ import sys
 import threading
 import time
 import traceback
+import base64
+import io
+import json
+import urllib.request
 
 import tkinter as tk
 from tkinter import filedialog, messagebox
@@ -23,6 +27,7 @@ import ar_visualize
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SAMPLE_PATH = os.path.join(BASE_DIR, "local-artifacts", "face.jpg")
+SERVER_BASE = os.environ.get("GLOW_SERVER", "http://127.0.0.1:8720").rstrip("/")
 
 BG = "#141414"
 BAR_BG = "#1e1e1e"
@@ -44,9 +49,9 @@ LEGEND = (
 
 
 class Viewer:
-    def __init__(self, root):
+    def __init__(self, root, auto_phone=False):
         self.root = root
-        root.title("Glow AR â€” Face Mesh Viewer")
+        root.title("Glow AR - Face Mesh Viewer")
 
         screen_w = root.winfo_screenwidth()
         screen_h = root.winfo_screenheight()
@@ -69,13 +74,20 @@ class Viewer:
         self.cam_job = None
         self.cam_busy = False
         self.cam_running = False
+        self.phone_job = None
+        self.phone_running = False
+        self.phone_busy = False
+        self.phone_serial = -1
+        self.phone_frames = 0
+        self.phone_started = 0.0
+        self.phone_stale = False
 
         self.mesh_var = tk.BooleanVar(value=True)
         self.points_var = tk.BooleanVar(value=True)
         self.outline_var = tk.BooleanVar(value=True)
         self.pixels_only_var = tk.BooleanVar(value=True)
         self.path_var = tk.StringVar(value="")
-        self.status_var = tk.StringVar(value="Loading sampleâ€¦")
+        self.status_var = tk.StringVar(value="Loading sample...")
 
         self._build_ui()
 
@@ -83,6 +95,8 @@ class Viewer:
         root.bind("<Control-s>", lambda _e: self.save_image())
         root.protocol("WM_DELETE_WINDOW", self._close)
         root.after(150, self.load_sample)
+        if auto_phone:
+            root.after(2000, self.start_phone_camera)
 
     # ---------------------------------------------------------------- UI
 
@@ -101,7 +115,9 @@ class Viewer:
         button("Sample", self.load_sample).pack(side="left", padx=(0, 6))
         self.cam_btn = button("Camera", self.toggle_camera)
         self.cam_btn.pack(side="left", padx=6)
-        button("Open imageâ€¦", self.open_image).pack(side="left", padx=6)
+        self.phone_btn = button("Phone cam", self.toggle_phone_camera)
+        self.phone_btn.pack(side="left", padx=6)
+        button("Open image...", self.open_image).pack(side="left", padx=6)
         button("Save drawing", self.save_image).pack(side="left", padx=6)
 
         for text, var in (
@@ -160,6 +176,8 @@ class Viewer:
         import cv2
         if self.cam_running:
             return
+        if self.phone_running:
+            self.stop_phone_camera()
         self.cam = cv2.VideoCapture(0)
         if not self.cam.isOpened():
             self.cam = None
@@ -276,6 +294,149 @@ class Viewer:
         )
         self.draw()
 
+    # ------------------------------------------------------- phone stream
+
+    def toggle_phone_camera(self):
+        if self.phone_running:
+            self.stop_phone_camera()
+        else:
+            self.start_phone_camera()
+
+    def start_phone_camera(self):
+        if self.phone_running:
+            return
+        if self.cam_running:
+            self.stop_camera()
+        self.phone_running = True
+        self.phone_busy = False
+        self.phone_serial = -1
+        self.phone_frames = 0
+        self.phone_started = time.time()
+        self.phone_stale = False
+        try:
+            self.phone_btn.config(text="Stop phone cam")
+        except Exception:
+            pass
+        self.status.configure(fg=WARN)
+        self.status_var.set(
+            f"بانتظار بث الموبايل من {SERVER_BASE} — افتح شاشة AR Stream في تطبيق Glow"
+        )
+        self._phone_tick()
+
+    def stop_phone_camera(self):
+        self.phone_running = False
+        if self.phone_job is not None:
+            try:
+                self.root.after_cancel(self.phone_job)
+            except Exception:
+                pass
+            self.phone_job = None
+        self.phone_busy = False
+        try:
+            self.phone_btn.config(text="Phone cam")
+        except Exception:
+            pass
+        self.status.configure(fg=OK)
+        self.status_var.set("تم إيقاف بث الموبايل")
+
+    def _phone_tick(self):
+        if not self.phone_running:
+            return
+        if not self.phone_busy:
+            self.phone_busy = True
+            threading.Thread(
+                target=self._phone_worker, args=(self.phone_serial,), daemon=True,
+            ).start()
+        self.phone_job = self.root.after(250, self._phone_tick)
+
+    def _phone_worker(self, since):
+        try:
+            url = f"{SERVER_BASE}/api/camera/latest?since={since}"
+            with urllib.request.urlopen(url, timeout=4) as resp:
+                payload = json.loads(resp.read().decode("utf-8", "replace"))
+        except Exception as exc:
+            self.root.after(0, self._on_phone_error, str(exc))
+            return
+        if not payload.get("ok") or payload.get("unchanged"):
+            self.root.after(0, self._on_phone_meta, payload)
+            return
+        try:
+            data = base64.b64decode(payload.get("image") or "")
+            image = Image.open(io.BytesIO(data))
+            image.load()
+            image = image.convert("RGB")
+        except Exception as exc:
+            self.root.after(0, self._on_phone_error, "frame decode: " + str(exc))
+            return
+        self.root.after(0, self._on_phone_frame, data, image, payload)
+
+    def _on_phone_meta(self, payload):
+        self.phone_busy = False
+        if not self.phone_running:
+            return
+        if not payload.get("ok"):
+            self.status.configure(fg=WARN)
+            self.status_var.set(
+                f"بانتظار بث الموبايل من {SERVER_BASE} — افتح شاشة AR Stream في تطبيق Glow"
+            )
+            return
+        age = payload.get("age_ms")
+        if age is not None and age > 4000:
+            if not self.phone_stale:
+                self.phone_stale = True
+                self.status.configure(fg=WARN)
+                self.status_var.set(
+                    f"انقطع البث منذ {age // 1000} ثانية — تأكد أن شاشة AR تعمل على الموبايل"
+                )
+        elif self.phone_stale and age is not None:
+            self.phone_stale = False
+            self.status.configure(fg=OK)
+
+    def _on_phone_error(self, error):
+        self.phone_busy = False
+        if not self.phone_running:
+            return
+        if not self.phone_stale:
+            self.phone_stale = True
+            self.status.configure(fg=ERR)
+            self.status_var.set(
+                f"تعذر الوصول للسيرفر {SERVER_BASE} — شغّل dev_server.py ({error})"
+            )
+
+    def _on_phone_frame(self, data, image, payload):
+        self.phone_busy = False
+        if not self.phone_running:
+            return
+        result = payload.get("result") or {}
+        serial = payload.get("serial")
+        age = payload.get("age_ms")
+        if isinstance(serial, int):
+            self.phone_serial = serial
+        self.phone_frames += 1
+        self.phone_stale = False
+        self.data = data
+        self.result = result
+        self.ms = result.get("ms")
+        try:
+            self.render()
+        except Exception:
+            self.base_image = image
+            self.draw()
+        if not self.phone_running:
+            return
+        fps = self.phone_frames / max(0.001, time.time() - self.phone_started)
+        t1 = (result.get("sources") or {}).get("t1") or {}
+        t3 = (result.get("sources") or {}).get("t3") or {}
+        face = bool(result.get("face"))
+        self.status.configure(fg=OK if face else ERR)
+        self.status_var.set(
+            f"PHONE {'FACE' if face else 'NO FACE'} | ser {serial} | {fps:.1f} fps"
+            f" | age {age}ms | {payload.get('width')}x{payload.get('height')}"
+            f" | hit {result.get('ms', '-')}ms"
+            f" | T1 {'ok' if t1.get('face') else '-'} {t1.get('ms', '-')}ms"
+            f" | T3 {'ok' if t3.get('face') else '-'} {t3.get('ms', '-')}ms"
+        )
+
     def load_sample(self):
         self.load(SAMPLE_PATH)
 
@@ -293,6 +454,10 @@ class Viewer:
     def load(self, path):
         if self.busy:
             return
+        if self.phone_running:
+            self.stop_phone_camera()
+        if self.cam_running:
+            self.stop_camera()
         try:
             with open(path, "rb") as f:
                 data = f.read()
@@ -302,7 +467,7 @@ class Viewer:
 
         self.busy = True
         self.path_var.set(os.path.basename(path))
-        self.status_var.set(f"Detecting â€¦ {os.path.basename(path)}")
+        self.status_var.set(f"Detecting ... {os.path.basename(path)}")
         self.status.configure(fg=WARN)
 
         threading.Thread(
@@ -419,6 +584,10 @@ class Viewer:
             self.stop_camera()
         except Exception:
             pass
+        try:
+            self.stop_phone_camera()
+        except Exception:
+            pass
         if self._draw_job is not None:
             self.root.after_cancel(self._draw_job)
         self.root.destroy()
@@ -432,7 +601,7 @@ def main():
         pass
 
     root = tk.Tk()
-    Viewer(root)
+    Viewer(root, auto_phone="--phone" in sys.argv[1:])
     root.mainloop()
 
 

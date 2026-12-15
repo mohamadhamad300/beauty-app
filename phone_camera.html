@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>بث كاميرا الموبايل</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Tahoma,sans-serif;background:#0d0f12;color:#e8e8e8;min-height:100vh;padding:18px;display:flex;flex-direction:column;align-items:center;gap:14px}
+  h1{font-size:18px;font-weight:700;text-align:center}
+  .sub{font-size:12px;color:#8b93a1;text-align:center;line-height:1.8;max-width:520px}
+  .card{background:#171a1f;border:1px solid #232833;border-radius:14px;padding:14px;width:100%;max-width:520px}
+  .preview{width:100%;background:#000;border-radius:10px;display:block;max-height:52vh;object-fit:contain}
+  .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:12px}
+  button{border:0;border-radius:10px;padding:12px 20px;font-size:14px;font-weight:700;cursor:pointer;color:#fff;background:#2d6cdf}
+  button.gray{background:#2a303a}
+  button.red{background:#c63c3c}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#9aa3b2}
+  .dot{width:9px;height:9px;border-radius:50%;background:#666}
+  .dot.on{background:#43d17c;box-shadow:0 0 8px #43d17c}
+  .dot.err{background:#ef6b6b}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+  .stat{background:#101318;border-radius:9px;padding:8px;text-align:center}
+  .stat b{display:block;font-size:16px;color:#fff}
+  .stat span{font-size:10px;color:#7d8694}
+  .warn{display:none;background:#2a1f10;border:1px solid #5a4318;color:#f0c674;border-radius:10px;padding:12px;font-size:12px;line-height:1.9;margin-top:12px}
+  .warn code{background:#000;padding:2px 6px;border-radius:5px;direction:ltr;display:inline-block;font-size:11px}
+  a{color:#6ea8ff}
+</style>
+</head>
+<body>
+<h1>بث كاميرا الموبايل إلى الكمبيوتر</h1>
+<p class="sub">
+  الطريقة الأسرع: افتح تطبيق Glow على الموبايل ثم شاشة <b>AR Stream</b> — كل إطار يرسله التطبيق للسيرفر يظهر تلقائياً في عارض الكمبيوتر بكسلات وجه فقط.
+  <br>هذه الصفحة بديل اختياري لبث مباشر من متصفح الموبايل.
+</p>
+
+<div class="card">
+  <video id="video" class="preview" autoplay playsinline muted></video>
+  <div class="row">
+    <button id="startBtn">بدء البث</button>
+    <button id="stopBtn" class="red" disabled>إيقاف</button>
+    <button id="flipBtn" class="gray" disabled>تبديل الكاميرا</button>
+  </div>
+  <div class="row">
+    <span class="pill"><span id="dot" class="dot"></span><span id="state">متوقف</span></span>
+  </div>
+  <div class="stats">
+    <div class="stat"><b id="fps">0</b><span>إطار/ثانية</span></div>
+    <div class="stat"><b id="sent">0</b><span>إطارات مرسلة</span></div>
+    <div class="stat"><b id="res">-</b><span>الدقة</span></div>
+  </div>
+  <div id="warn" class="warn"></div>
+</div>
+
+<script>
+const video = document.getElementById('video');
+const startBtn = document.getElementById('startBtn');
+const stopBtn = document.getElementById('stopBtn');
+const flipBtn = document.getElementById('flipBtn');
+const dot = document.getElementById('dot');
+const stateEl = document.getElementById('state');
+const fpsEl = document.getElementById('fps');
+const sentEl = document.getElementById('sent');
+const resEl = document.getElementById('res');
+const warnEl = document.getElementById('warn');
+
+const MAX_SIDE = 640;
+const INTERVAL_MS = 120;
+const QUALITY = 0.72;
+
+let stream = null;
+let timer = null;
+let fpsTimer = null;
+let sending = false;
+let facing = 'environment';
+let wakeLock = null;
+let sentCount = 0;
+let frameCount = 0;
+let lastFpsAt = performance.now();
+let lastSerial = 0;
+
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d');
+
+function setState(text, mode) {
+  stateEl.textContent = text;
+  dot.className = 'dot' + (mode === 'on' ? ' on' : mode === 'err' ? ' err' : '');
+}
+
+function showWarn(html) {
+  warnEl.innerHTML = html;
+  warnEl.style.display = 'block';
+}
+
+function secureOk() {
+  if (!window.isSecureContext) return false;
+  return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+}
+
+function secureHelp() {
+  const origin = location.origin;
+  showWarn(
+    'المتصفح يمنع الكاميرا على HTTP (يسمح فقط بـ HTTPS أو localhost).' +
+    '<br><b>الحل الموصى به:</b> استخدم تطبيق Glow وافتح شاشة AR Stream — البث يصل للكمبيوتر بدون هذه الصفحة.' +
+    '<br><b>أو فعّل أصل موثوق في Chrome على الموبايل:</b><br>' +
+    '1) افتح <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code><br>' +
+    '2) أضف <code>' + origin + '</code> ثم أعد تشغيل Chrome.'
+  );
+}
+
+async function start() {
+  warnEl.style.display = 'none';
+  if (!secureOk()) {
+    secureHelp();
+    setState('الكاميرا محجوبة على HTTP', 'err');
+    return;
+  }
+  stop(true);
+  setState('جارٍ طلب الكاميرا...', '');
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: { ideal: facing },
+        width: { ideal: 1280 },
+        height: { ideal: 960 },
+      },
+    });
+  } catch (e) {
+    setState('تعذر فتح الكاميرا', 'err');
+    showWarn('خطأ: ' + (e && e.message ? e.message : String(e)) + '<br>تأكد من منح إذن الكاميرا للمتصفح.');
+    return;
+  }
+  video.srcObject = stream;
+  try { await video.play(); } catch (_e) {}
+  video.style.transform = facing === 'user' ? 'scaleX(-1)' : 'none';
+
+  startBtn.disabled = true;
+  stopBtn.disabled = false;
+  flipBtn.disabled = false;
+  setState('يبث الآن إلى الكمبيوتر', 'on');
+
+  if ('wakeLock' in navigator) {
+    try { wakeLock = await navigator.wakeLock.request('screen'); } catch (_e) {}
+  }
+
+  sentCount = 0;
+  frameCount = 0;
+  lastFpsAt = performance.now();
+  timer = setInterval(sendFrame, INTERVAL_MS);
+  if (!fpsTimer) fpsTimer = setInterval(updateFps, 1000);
+}
+
+function stop(silent) {
+  if (timer) { clearInterval(timer); timer = null; }
+  if (stream) {
+    stream.getTracks().forEach(t => t.stop());
+    stream = null;
+  }
+  video.srcObject = null;
+  if (wakeLock) { try { wakeLock.release(); } catch (_e) {} wakeLock = null; }
+  sending = false;
+  startBtn.disabled = false;
+  stopBtn.disabled = true;
+  flipBtn.disabled = true;
+  if (!silent) setState('متوقف', '');
+}
+
+function updateFps() {
+  if (!timer) return;
+  const now = performance.now();
+  const dt = (now - lastFpsAt) / 1000;
+  fpsEl.textContent = dt > 0 ? Math.round(frameCount / dt) : '0';
+  frameCount = 0;
+  lastFpsAt = now;
+}
+
+function sendFrame() {
+  if (sending || !video.videoWidth || !stream) return;
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const scale = Math.min(1, MAX_SIDE / Math.max(vw, vh));
+  canvas.width = Math.max(2, Math.round(vw * scale));
+  canvas.height = Math.max(2, Math.round(vh * scale));
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  resEl.textContent = canvas.width + '×' + canvas.height;
+  sending = true;
+  canvas.toBlob(async (blob) => {
+    if (!blob) { sending = false; return; }
+    try {
+      const r = await fetch('/api/camera/frame?source=browser', {
+        method: 'POST',
+        headers: { 'Content-Type': 'image/jpeg' },
+        body: blob,
+        cache: 'no-store',
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      if (j.ok) {
+        sentCount += 1;
+        frameCount += 1;
+        lastSerial = j.serial;
+        sentEl.textContent = sentCount;
+        if (stateEl.textContent !== 'يبث الآن إلى الكمبيوتر') setState('يبث الآن إلى الكمبيوتر', 'on');
+      } else {
+        throw new Error(j.error || 'reject');
+      }
+    } catch (e) {
+      setState('فشل الإرسال — تحقق من الشبكة', 'err');
+    } finally {
+      sending = false;
+    }
+  }, 'image/jpeg', QUALITY);
+}
+
+async function flip() {
+  facing = facing === 'environment' ? 'user' : 'environment';
+  await start();
+}
+
+startBtn.addEventListener('click', start);
+stopBtn.addEventListener('click', () => stop(false));
+flipBtn.addEventListener('click', flip);
+
+if (!secureOk()) {
+  secureHelp();
+  setState('الكاميرا محجوبة على HTTP', 'err');
+}
+</script>
+</body>
+</html>
