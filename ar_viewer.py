@@ -319,7 +319,7 @@ class Viewer:
             pass
         self.status.configure(fg=WARN)
         self.status_var.set(
-            f"بانتظار بث الموبايل من {SERVER_BASE} — افتح شاشة AR Stream في تطبيق Glow"
+            f"بانتظار بث الموبايل من {SERVER_BASE} — افتح تبويب بث الكاميرا في تطبيق Glow"
         )
         self._phone_tick()
 
@@ -377,7 +377,7 @@ class Viewer:
         if not payload.get("ok"):
             self.status.configure(fg=WARN)
             self.status_var.set(
-                f"بانتظار بث الموبايل من {SERVER_BASE} — افتح شاشة AR Stream في تطبيق Glow"
+                f"بانتظار بث الموبايل من {SERVER_BASE} — افتح تبويب بث الكاميرا في تطبيق Glow"
             )
             return
         age = payload.get("age_ms")
