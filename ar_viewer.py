@@ -73,7 +73,7 @@ class Viewer:
         self.mesh_var = tk.BooleanVar(value=True)
         self.points_var = tk.BooleanVar(value=True)
         self.outline_var = tk.BooleanVar(value=True)
-        self.pixels_only_var = tk.BooleanVar(value=False)
+        self.pixels_only_var = tk.BooleanVar(value=True)
         self.path_var = tk.StringVar(value="")
         self.status_var = tk.StringVar(value="Loading sampleâ€¦")
 
