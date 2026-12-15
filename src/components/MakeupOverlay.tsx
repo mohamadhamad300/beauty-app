@@ -55,14 +55,20 @@ export default function MakeupOverlay({ landmarks, width, height, regions }: Pro
           <Path path={paths.eyeR} color="rgba(150,80,170,0.35)" />
         </>
       ) : null}
-      {regions.lips ? <Path path={paths.lips} color="rgba(190,40,70,0.45)" /> : null}
+      {regions.lips ? (
+        <>
+          <Path path={paths.lips} color="rgba(190,40,70,0.40)" />
+          <Path path={paths.lips} color="rgba(255,80,120,0.95)" style="stroke" strokeWidth={2} />
+        </>
+      ) : null}
       {regions.nose ? (
         <>
-          <Path path={paths.nose} color="rgba(255,240,225,0.22)">
+          <Path path={paths.nose} color="rgba(255,240,225,0.18)">
             <BlurMask blur={8} style="normal" />
           </Path>
-          <Path path={paths.noseL} color="rgba(90,60,40,0.25)" style="stroke" strokeWidth={2} />
-          <Path path={paths.noseR} color="rgba(90,60,40,0.25)" style="stroke" strokeWidth={2} />
+          <Path path={paths.nose} color="rgba(80,220,255,0.9)" style="stroke" strokeWidth={1.8} />
+          <Path path={paths.noseL} color="rgba(80,220,255,0.9)" style="stroke" strokeWidth={2} />
+          <Path path={paths.noseR} color="rgba(80,220,255,0.9)" style="stroke" strokeWidth={2} />
         </>
       ) : null}
       {regions.blush ? (

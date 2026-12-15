@@ -375,6 +375,7 @@ export default function ARStreamScreen() {
         {serverNote ? <Text style={s.serverNote}>{serverNote}</Text> : null}
         {acneNote ? <Text style={s.acneNote}>{acneNote}</Text> : null}
         <Text style={s.depthNote}>{depthNote}</Text>
+        <Text style={s.legend}>أحمر: الشفايف · أزرق: الأنف (تحديد الشبكة العصبية/المعالم على الفيديو)</Text>
         <View style={s.regionsRow}>
           {REGION_OPTIONS.map((r) => (
             <Pressable
@@ -460,6 +461,7 @@ const s = StyleSheet.create({
   serverNote: { color: '#FF9800', fontSize: 12, textAlign: 'center', alignSelf: 'stretch' },
   acneNote: { color: '#80CBC4', fontSize: 12, textAlign: 'center', alignSelf: 'stretch' },
   depthNote: { color: '#90CAF9', fontSize: 11, textAlign: 'center', alignSelf: 'stretch' },
+  legend: { color: '#B0BEC5', fontSize: 11, textAlign: 'center', alignSelf: 'stretch' },
   regionsRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 },
   chip: {
     paddingVertical: 8, paddingHorizontal: 14, borderRadius: 20,
