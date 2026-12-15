@@ -2,7 +2,7 @@ import { View, Text, ScrollView, Pressable, StyleSheet, Dimensions } from 'react
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import {
-  Sparkles, Droplets, Sun, ChevronRight, Bell, FlaskConical, Leaf, Stethoscope,
+  Sparkles, Droplets, Sun, ChevronRight, Bell, FlaskConical, Leaf, Stethoscope, Wifi,
 } from 'lucide-react-native';
 import { colors } from '../constants/theme';
 import ProductCard from '../components/ProductCard';
@@ -72,6 +72,17 @@ export default function HomeScreen() {
             <View style={{ flex: 1 }}>
               <Text style={s.clinicTitle}>Clinic Exam Tools</Text>
               <Text style={s.clinicSub}>Dermatoscope, Wood's lamp, measurements & visit report</Text>
+            </View>
+            <ChevronRight size={18} color={colors.textMuted} />
+          </Pressable>
+
+          <Pressable style={[s.clinicCard, s.streamCard]} onPress={() => nav.navigate('ARStream')}>
+            <View style={s.clinicIconWrap}>
+              <Wifi size={20} color="#4CAF50" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={s.clinicTitle}>بث كاميرا الموبايل للكمبيوتر</Text>
+              <Text style={s.clinicSub}>افتح العارض على الكمبيوتر واضغط Phone cam</Text>
             </View>
             <ChevronRight size={18} color={colors.textMuted} />
           </Pressable>
@@ -166,6 +177,7 @@ const s = StyleSheet.create({
   catIcon: { width: 64, height: 64, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
   catLabel: { fontSize: 12, fontWeight: '500', color: colors.text },
   clinicCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderRadius: 16, padding: 16, marginBottom: 16, elevation: 2 },
+  streamCard: { borderWidth: 1, borderColor: '#2E7D32' },
   clinicIconWrap: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   clinicTitle: { fontSize: 15, fontWeight: '700', color: colors.text },
   clinicSub: { fontSize: 12, color: colors.textLight, marginTop: 2 },

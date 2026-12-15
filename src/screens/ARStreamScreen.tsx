@@ -342,8 +342,8 @@ export default function ARStreamScreen() {
   return (
     <View style={[s.container, { paddingTop: insets.top }]}>
       <View style={s.header}>
-        <Text style={s.title}>AR عبر السيرفر (POST)</Text>
-        <Text style={s.subtitle}>إرسال الإطار للسيرفر · MediaPipe + Skia</Text>
+        <Text style={s.title}>بث كاميرا الموبايل</Text>
+        <Text style={s.subtitle}>إلى العارض على الكمبيوتر · MediaPipe + TFLite</Text>
       </View>
 
       <View style={s.camWrap}>
@@ -357,6 +357,21 @@ export default function ARStreamScreen() {
       </View>
 
       <ScrollView contentContainerStyle={s.scroll}>
+        {!running ? (
+          <Pressable style={[s.startBtn, s.startBtnWide]} onPress={start}>
+            <Text style={s.startBtnText}>ابدأ الكاميرا</Text>
+          </Pressable>
+        ) : (
+          <Pressable style={[s.startBtn, s.startBtnWide, s.stopBtn]} onPress={stop}>
+            <Text style={s.startBtnText}>إيقاف البث</Text>
+          </Pressable>
+        )}
+        <Text style={s.startHint}>
+          {running
+            ? 'الكاميرا تبث الآن إلى الكمبيوتر — اضغط زر Phone cam في العارض'
+            : 'اضغط الزر لبث كاميرا الموبايل إلى العارض على الكمبيوتر'}
+        </Text>
+
         <View style={s.serverRow}>
           <Text style={s.serverLabel}>سيرفر الكشف (POST)</Text>
           <TextInput
@@ -391,16 +406,6 @@ export default function ARStreamScreen() {
             <Text style={[s.chipText, showMesh && s.chipTextOn]}>شبكة 3D</Text>
           </Pressable>
         </View>
-
-        {!running ? (
-          <Pressable style={s.startBtn} onPress={start}>
-            <Text style={s.startBtnText}>ابدأ AR</Text>
-          </Pressable>
-        ) : (
-          <Pressable style={[s.startBtn, s.stopBtn]} onPress={stop}>
-            <Text style={s.startBtnText}>إيقاف</Text>
-          </Pressable>
-        )}
 
         <Text style={s.stats}>
           {running ? `إطارات: ${frames}` : 'متوقف'}
@@ -475,6 +480,8 @@ const s = StyleSheet.create({
     backgroundColor: colors.primary, paddingVertical: 14, paddingHorizontal: 36,
     borderRadius: 14, gap: 10,
   },
+  startBtnWide: { alignSelf: 'stretch', marginTop: 2 },
+  startHint: { color: '#B0BEC5', fontSize: 12, textAlign: 'center', alignSelf: 'stretch' },
   stopBtn: { backgroundColor: '#D32F2F' },
   startBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
   stats: { color: '#999', fontSize: 13 },

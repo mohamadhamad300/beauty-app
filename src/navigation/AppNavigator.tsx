@@ -81,7 +81,7 @@ function TabNavigator() {
         name="ARStreamTab"
         component={ARStreamScreen}
         options={{
-          tabBarLabel: 'AR Stream',
+          tabBarLabel: 'بث الكاميرا',
           tabBarIcon: ({ color, size }) => <Wifi color={color} size={size} />,
         }}
       />
