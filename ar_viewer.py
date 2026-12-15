@@ -65,6 +65,10 @@ class Viewer:
         self.ms = None
         self.busy = False
         self._draw_job = None
+        self.cam = None
+        self.cam_job = None
+        self.cam_busy = False
+        self.cam_running = False
 
         self.mesh_var = tk.BooleanVar(value=True)
         self.points_var = tk.BooleanVar(value=True)
@@ -94,6 +98,8 @@ class Viewer:
             )
 
         button("Sample", self.load_sample).pack(side="left", padx=(0, 6))
+        self.cam_btn = button("Camera", self.toggle_camera)
+        self.cam_btn.pack(side="left", padx=6)
         button("Open image…", self.open_image).pack(side="left", padx=6)
         button("Save drawing", self.save_image).pack(side="left", padx=6)
 
@@ -141,6 +147,102 @@ class Viewer:
         self.status.pack(side="top", fill="x")
 
     # ------------------------------------------------------------ loading
+
+    def toggle_camera(self):
+        if self.cam_running:
+            self.stop_camera()
+        else:
+            self.start_camera()
+
+    def start_camera(self):
+        import cv2
+        if self.cam_running:
+            return
+        self.cam = cv2.VideoCapture(0)
+        if not self.cam.isOpened():
+            self.cam = None
+            self.status_var.set("???? ??? ????????")
+            return
+        self.cam_running = True
+        try:
+            self.cam_btn.config(text="Stop camera")
+        except Exception:
+            pass
+        self.status_var.set("???????? ????... ???? ????? ??? ???????")
+        self._camera_tick()
+
+    def stop_camera(self):
+        self.cam_running = False
+        if self.cam_job is not None:
+            try:
+                self.root.after_cancel(self.cam_job)
+            except Exception:
+                pass
+            self.cam_job = None
+        if self.cam is not None:
+            try:
+                self.cam.release()
+            except Exception:
+                pass
+            self.cam = None
+        self.cam_busy = False
+        try:
+            self.cam_btn.config(text="Camera")
+        except Exception:
+            pass
+        self.status_var.set("?? ????? ????????")
+
+    def _camera_tick(self):
+        if not self.cam_running or self.cam is None:
+            return
+        import cv2
+        ok, frame = self.cam.read()
+        if not ok:
+            self.cam_job = self.root.after(30, self._camera_tick)
+            return
+        # show frame immediately
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        im = Image.fromarray(rgb)
+        self.base_image = im
+        self.draw()
+        # detect async (throttled)
+        if not self.cam_busy:
+            self.cam_busy = True
+            ok2, buf = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+            if ok2:
+                data = buf.tobytes()
+                def worker(d=data, image=im):
+                    try:
+                        result = ar_detect.detect_jpeg(d)
+                        self.root.after(0, lambda: self._on_camera_result(image, result, None))
+                    except Exception as e:
+                        self.root.after(0, lambda: self._on_camera_result(image, None, str(e)))
+                threading.Thread(target=worker, daemon=True).start()
+            else:
+                self.cam_busy = False
+        self.cam_job = self.root.after(30, self._camera_tick)
+
+    def _on_camera_result(self, image, result, error):
+        self.cam_busy = False
+        if not self.cam_running:
+            return
+        if error:
+            self.status_var.set(f"??????: ??? ??? ({error})")
+            return
+        self.data = result
+        self.result = result
+        self.base_image = image
+        pts = len(result.get("landmarks") or []) if result and result.get("face") else 0
+        src = result.get("sources", {}) if result else {}
+        t1 = src.get("t1", {})
+        t3 = src.get("t3", {})
+        shape = (result or {}).get("shape3dmm") or {}
+        self.status_var.set(
+            f"VIDEO {'FACE' if result.get('face') else 'NO FACE'} | T1 {'ok' if t1.get('face') else '-'} {t1.get('ms','-')}ms"
+            f" | T3 {'ok' if t3.get('face') else '-'} {t3.get('ms','-')}ms"
+            f" | pts {pts} | dev {shape.get('deviation','-')}"
+        )
+        self.draw()
 
     def load_sample(self):
         self.load(SAMPLE_PATH)
@@ -280,6 +382,10 @@ class Viewer:
     # --------------------------------------------------------------- close
 
     def _close(self):
+        try:
+            self.stop_camera()
+        except Exception:
+            pass
         if self._draw_job is not None:
             self.root.after_cancel(self._draw_job)
         self.root.destroy()
