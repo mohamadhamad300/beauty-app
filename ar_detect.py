@@ -382,6 +382,37 @@ def _summary(source):
     return {k: source[k] for k in keys if source.get(k) is not None}
 
 
+def _crop_face(rgb_uint8, landmarks, margin=0.18):
+    """Crop face pixels by landmark bounding box (with margin) and oval mask."""
+    h, w = rgb_uint8.shape[:2]
+    pts = np.asarray(landmarks, dtype=np.float32)
+    if pts.shape[0] == 0:
+        return None
+    xy = pts[:, :2]
+    x1, y1 = xy.min(axis=0)
+    x2, y2 = xy.max(axis=0)
+    bw = max(1.0, float((x2 - x1) * w))
+    bh = max(1.0, float((y2 - y1) * h))
+    mx = bw * margin
+    my = bh * margin
+    ix1 = int(max(0, np.floor(x1 * w - mx)))
+    iy1 = int(max(0, np.floor(y1 * h - my)))
+    ix2 = int(min(w, np.ceil(x2 * w + mx)))
+    iy2 = int(min(h, np.ceil(y2 * h + my)))
+    if ix2 - ix1 < 20 or iy2 - iy1 < 20:
+        return None
+    crop = rgb_uint8[iy1:iy2, ix1:ix2].copy()
+    yy, xx = np.ogrid[: crop.shape[0], : crop.shape[1]]
+    cy = crop.shape[0] / 2.0
+    cx = crop.shape[1] / 2.0
+    ry = crop.shape[0] * 0.52
+    rx = crop.shape[1] * 0.45
+    mask = (((xx - cx) / max(rx, 1.0)) ** 2 + ((yy - cy) / max(ry, 1.0)) ** 2) <= 1.0
+    out = crop.copy()
+    out[~mask] = 0
+    return out, (ix1, iy1, ix2, iy2)
+
+
 def _fuse(sources, w, h):
     t1 = sources.get("t1")
     t3 = sources.get("t3")
@@ -493,7 +524,27 @@ def detect_jpeg(jpeg_bytes, mode="all"):
     if f3 is not None:
         sources["t3"] = f3.result()
 
-    return _fuse(sources, w, h)
+    result = _fuse(sources, w, h)
+
+    # Save face-only pixels (masked crop) for skin exam/makeup pipelines.
+    if result.get("face") and result.get("landmarks"):
+        try:
+            crop = _crop_face(rgb_uint8, result["landmarks"])
+            if crop is not None:
+                face_img, box = crop
+                out_dir = os.path.join(BASE_DIR, "local-artifacts")
+                os.makedirs(out_dir, exist_ok=True)
+                out_path = os.path.join(out_dir, "face_crop.jpg")
+                Image.fromarray(face_img).save(out_path, format="JPEG", quality=90)
+                result["face_crop"] = {
+                    "path": out_path,
+                    "box": [int(v) for v in box],
+                    "size": [int(face_img.shape[1]), int(face_img.shape[0])],
+                }
+        except Exception:
+            pass
+
+    return result
 
 
 if __name__ == "__main__":

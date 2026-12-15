@@ -129,6 +129,19 @@ class DevHandler(http.server.BaseHTTPRequestHandler):
                     self.send_json({"ok": True, "image": base64.b64encode(f.read()).decode()})
             else:
                 self.send_json({"ok": False, "error": "sample image not found"})
+        elif path == "/api/ar/face-crop":
+            crop = os.path.join(BASE_DIR, "local-artifacts", "face_crop.jpg")
+            if os.path.exists(crop):
+                with open(crop, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            else:
+                self.send_error(404, "face crop not found")
         elif path == "/api/status":
             self.send_json({
                 "metro": metro_process is not None and metro_process.poll() is None,
