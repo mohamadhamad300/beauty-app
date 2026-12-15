@@ -1,4 +1,4 @@
-"""Draw the detected face landmarks (468 points + MediaPipe tessellation
+﻿"""Draw the detected face landmarks (468 points + MediaPipe tessellation
 mesh + region outlines) on an image so the algorithm can be verified visually
 on the computer, without a phone.
 
@@ -69,7 +69,7 @@ def edges(draw, lm, pairs, color, width=2):
 
 
 def render(data, result, mesh=True, points=True, outline=True, label=True,
-           pixels_only=False, backdrop=(8, 10, 14)):
+           pixels_only=False, backdrop=(11, 11, 11)):
     """Return a PIL RGB image with the landmark drawing over the photo.
 
     `data` is the original image bytes (EXIF orientation is applied),
@@ -134,12 +134,25 @@ def render(data, result, mesh=True, points=True, outline=True, label=True,
 
     img = Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
 
-    if label:
+    if label and not pixels_only:
         draw = ImageDraw.Draw(img)
         text = (f"FACE  presence={result['presence']}  runs={result['runs']}  "
                 f"side={result.get('side')}  {w}x{h}  468 pts")
         draw.rectangle([8, 8, 14 + len(text) * 7, 36], fill=(0, 0, 0))
         draw.text((14, 15), text, fill=(0, 255, 120))
+
+    if pixels_only:
+        xs = [p[0] for p in oval]
+        ys = [p[1] for p in oval]
+        mx = (max(xs) - min(xs)) * 0.08
+        my = (max(ys) - min(ys)) * 0.08
+        box = (
+            max(0, int(min(xs) - mx)),
+            max(0, int(min(ys) - my)),
+            min(w, int(max(xs) + mx)),
+            min(h, int(max(ys) + my)),
+        )
+        img = img.crop(box)
 
     return img
 
@@ -166,3 +179,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

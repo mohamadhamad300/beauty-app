@@ -1,4 +1,4 @@
-"""Glow AR — desktop face-mesh viewer.
+﻿"""Glow AR â€” desktop face-mesh viewer.
 
 A Tkinter window that runs the same MediaPipe face_landmark model on the PC
 and draws the 468-point mesh over a photo, so the algorithm can be checked
@@ -46,7 +46,7 @@ LEGEND = (
 class Viewer:
     def __init__(self, root):
         self.root = root
-        root.title("Glow AR — Face Mesh Viewer")
+        root.title("Glow AR â€” Face Mesh Viewer")
 
         screen_w = root.winfo_screenwidth()
         screen_h = root.winfo_screenheight()
@@ -75,7 +75,7 @@ class Viewer:
         self.outline_var = tk.BooleanVar(value=True)
         self.pixels_only_var = tk.BooleanVar(value=False)
         self.path_var = tk.StringVar(value="")
-        self.status_var = tk.StringVar(value="Loading sample…")
+        self.status_var = tk.StringVar(value="Loading sampleâ€¦")
 
         self._build_ui()
 
@@ -101,7 +101,7 @@ class Viewer:
         button("Sample", self.load_sample).pack(side="left", padx=(0, 6))
         self.cam_btn = button("Camera", self.toggle_camera)
         self.cam_btn.pack(side="left", padx=6)
-        button("Open image…", self.open_image).pack(side="left", padx=6)
+        button("Open imageâ€¦", self.open_image).pack(side="left", padx=6)
         button("Save drawing", self.save_image).pack(side="left", padx=6)
 
         for text, var in (
@@ -163,14 +163,14 @@ class Viewer:
         self.cam = cv2.VideoCapture(0)
         if not self.cam.isOpened():
             self.cam = None
-            self.status_var.set("???? ??? ????????")
+            self.status_var.set("تعذر فتح الكاميرا")
             return
         self.cam_running = True
         try:
             self.cam_btn.config(text="Stop camera")
         except Exception:
             pass
-        self.status_var.set("???????? ????... ???? ????? ??? ???????")
+        self.status_var.set("الكاميرا تعمل... جارٍ الكشف على الفيديو")
         self._camera_tick()
 
     def stop_camera(self):
@@ -192,7 +192,7 @@ class Viewer:
             self.cam_btn.config(text="Camera")
         except Exception:
             pass
-        self.status_var.set("?? ????? ????????")
+        self.status_var.set("تم إيقاف الكاميرا")
 
     def _camera_tick(self):
         if not self.cam_running or self.cam is None:
@@ -240,15 +240,26 @@ class Viewer:
             return image
         mask = Image.new("L", (w, h), 0)
         ImageDraw.Draw(mask).polygon(oval, fill=255)
-        bg = Image.new("RGB", (w, h), (8, 10, 14))
-        return Image.composite(image.convert("RGB"), bg, mask)
+        bg = Image.new("RGB", (w, h), (11, 11, 11))
+        out = Image.composite(image.convert("RGB"), bg, mask)
+        xs = [p[0] for p in oval]
+        ys = [p[1] for p in oval]
+        mx = (max(xs) - min(xs)) * 0.08
+        my = (max(ys) - min(ys)) * 0.08
+        box = (
+            max(0, int(min(xs) - mx)),
+            max(0, int(min(ys) - my)),
+            min(w, int(max(xs) + mx)),
+            min(h, int(max(ys) + my)),
+        )
+        return out.crop(box)
 
     def _on_camera_result(self, image, result, error):
         self.cam_busy = False
         if not self.cam_running:
             return
         if error:
-            self.status_var.set(f"??????: ??? ??? ({error})")
+            self.status_var.set(f"كاميرا: خطأ كشف ({error})")
             return
         self.data = result
         self.result = result
@@ -291,7 +302,7 @@ class Viewer:
 
         self.busy = True
         self.path_var.set(os.path.basename(path))
-        self.status_var.set(f"Detecting … {os.path.basename(path)}")
+        self.status_var.set(f"Detecting â€¦ {os.path.basename(path)}")
         self.status.configure(fg=WARN)
 
         threading.Thread(
@@ -343,7 +354,7 @@ class Viewer:
         r = self.result
         w, h = r["size"]
         if r.get("face"):
-            text = (f"FACE ✓   presence {r['presence']}   runs {r['runs']}   "
+            text = (f"FACE âœ“   presence {r['presence']}   runs {r['runs']}   "
                     f"side {r.get('side')}   {w}x{h}   468 pts   {self.ms} ms")
             self.status.configure(fg=OK)
         else:
@@ -396,7 +407,7 @@ class Viewer:
                 image.convert("RGB").save(path, quality=92)
             else:
                 image.save(path)
-            self.status_var.set(f"Saved → {path}")
+            self.status_var.set(f"Saved â†’ {path}")
             self.status.configure(fg=OK)
         except Exception as exc:
             messagebox.showerror("Cannot save", str(exc))
@@ -427,3 +438,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
