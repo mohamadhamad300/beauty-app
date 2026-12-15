@@ -68,11 +68,16 @@ def edges(draw, lm, pairs, color, width=2):
             draw.line([lm[a], lm[b]], fill=color, width=width)
 
 
-def render(data, result, mesh=True, points=True, outline=True, label=True):
+def render(data, result, mesh=True, points=True, outline=True, label=True,
+           pixels_only=False, backdrop=(8, 10, 14)):
     """Return a PIL RGB image with the landmark drawing over the photo.
 
     `data` is the original image bytes (EXIF orientation is applied),
     `result` is the dict returned by ar_detect.detect_jpeg.
+
+    When `pixels_only` is True, only the face-oval pixels are kept and the
+    rest of the frame is replaced by a flat backdrop, so the viewer shows a
+    face-only pixel representation instead of the whole photo.
     """
     img = Image.open(io.BytesIO(data))
     img = ImageOps.exif_transpose(img).convert("RGB")
@@ -87,6 +92,14 @@ def render(data, result, mesh=True, points=True, outline=True, label=True):
 
     lm = [(p[0] * w, p[1] * h) for p in result["landmarks"]]
     conns = get_connections()
+
+    if pixels_only:
+        from ar_detect import FACE_OVAL
+        oval = [lm[i] for i in FACE_OVAL if i < len(lm)]
+        mask = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(mask).polygon(oval, fill=255)
+        bg = Image.new("RGB", (w, h), backdrop)
+        img = Image.composite(img, bg, mask)
 
     # Semi-transparent mesh layer: the face as the computer sees it.
     layer = Image.new("RGBA", img.size, (0, 0, 0, 0))

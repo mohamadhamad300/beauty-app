@@ -16,7 +16,7 @@ import traceback
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 import ar_detect
 import ar_visualize
@@ -73,6 +73,7 @@ class Viewer:
         self.mesh_var = tk.BooleanVar(value=True)
         self.points_var = tk.BooleanVar(value=True)
         self.outline_var = tk.BooleanVar(value=True)
+        self.pixels_only_var = tk.BooleanVar(value=False)
         self.path_var = tk.StringVar(value="")
         self.status_var = tk.StringVar(value="Loading sample…")
 
@@ -107,6 +108,7 @@ class Viewer:
             ("Mesh", self.mesh_var),
             ("Points", self.points_var),
             ("Outline", self.outline_var),
+            ("Face pixels only", self.pixels_only_var),
         ):
             tk.Checkbutton(
                 bar, text=text, variable=var, command=self.rerender,
@@ -222,6 +224,25 @@ class Viewer:
                 self.cam_busy = False
         self.cam_job = self.root.after(30, self._camera_tick)
 
+    def _face_pixels_only(self, image, result):
+        """Keep only face-oval pixels; flatten the rest to a dark backdrop."""
+        if not self.pixels_only_var.get():
+            return image
+        landmarks = (result or {}).get("landmarks") or []
+        if not landmarks:
+            return image
+        w, h = image.size
+        oval = [
+            (landmarks[i][0] * w, landmarks[i][1] * h)
+            for i in ar_detect.FACE_OVAL if i < len(landmarks)
+        ]
+        if len(oval) < 3:
+            return image
+        mask = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(mask).polygon(oval, fill=255)
+        bg = Image.new("RGB", (w, h), (8, 10, 14))
+        return Image.composite(image.convert("RGB"), bg, mask)
+
     def _on_camera_result(self, image, result, error):
         self.cam_busy = False
         if not self.cam_running:
@@ -231,7 +252,7 @@ class Viewer:
             return
         self.data = result
         self.result = result
-        self.base_image = image
+        self.base_image = self._face_pixels_only(image, result)
         pts = len(result.get("landmarks") or []) if result and result.get("face") else 0
         src = result.get("sources", {}) if result else {}
         t1 = src.get("t1", {})
@@ -312,6 +333,7 @@ class Viewer:
                 mesh=self.mesh_var.get(),
                 points=self.points_var.get(),
                 outline=self.outline_var.get(),
+                pixels_only=self.pixels_only_var.get(),
             )
         except Exception:
             self.status.configure(fg=ERR)
