@@ -440,7 +440,7 @@ export default function ARStreamScreen() {
             ) : null}
           </View>
         ) : (
-          <Text style={s.hint}>اضغط «ابدأ AR» وسيظهر هنا الإطار المعالج بالمكياج.</Text>
+          <Text style={s.hint}>اضغط «ابدأ الكاميرا» وسيظهر هنا الإطار المعالج بالمكياج.</Text>
         )}
       </ScrollView>
     </View>
